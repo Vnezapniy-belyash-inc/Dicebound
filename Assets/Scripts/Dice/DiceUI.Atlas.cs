@@ -467,8 +467,25 @@ public partial class DiceUI
             AtlasUi.Button(_nativeDrawerContent,"Добавить в инициативу",()=>InitiativeTracker.Instance?.AddToken(token));
             AtlasUi.Button(_nativeDrawerContent,token.IsHidden?"Показать игрокам":"Скрыть от игроков",()=>token.RequestSetHidden(!token.IsHidden));
         }
+        if (token.CanChooseSkin)
+            AtlasUi.Button(_nativeDrawerContent, "Скин · " + (MimicChestSkins.Find(token.DisplayedSkinId)?.name ?? "Дерево"),
+                () => AtlasChooseTokenSkin(token));
         AtlasUi.Button(_nativeDrawerContent,"Все свойства / состояния…",()=>token.OpenAtlasDetails());
     }
+    private void AtlasChooseTokenSkin(TokenController token)
+    {
+        if (token == null || !token.IsVisibleToLocalPlayer || !token.CanChooseSkin) return;
+        NativeDrawer("Скин · " + token.TokenName, "token-skins");
+        _nativeToken = token;
+        AtlasUi.Button(_nativeDrawerContent, "Назад к токену", () => AtlasInspectToken(token));
+        foreach (var skin in MimicChestSkins.All)
+        {
+            if (!token.HasLocalSkin(skin.id)) continue;
+            int id = skin.id;
+            AtlasUi.Button(_nativeDrawerContent, skin.name, () => token.ChooseSkin(id), id == token.DisplayedSkinId);
+        }
+    }
+
     public void AtlasOpenPublicLibrary(){NativeDrawer("Справочник","public-library");_nativeReferenceSearch=AtlasUi.Input(_nativeDrawerContent,"","Поиск по записям");_nativeReferenceList=AtlasUi.Column(_nativeDrawerContent,"Entries",0,8);_nativeReferenceSearch.onValueChanged.AddListener(NativePopulateReferences);_nativeReferenceKey=null;NativePopulateReferences("");}
     private void NativePopulateReferences(string filter){if(_nativeReferenceList==null)return;AtlasUi.Clear(_nativeReferenceList);foreach(var e in PublicReferenceLibrary.AtlasEntries.Where(e=>(e.title+" "+e.body).IndexOf(filter,StringComparison.OrdinalIgnoreCase)>=0)){AtlasUi.Text(_nativeReferenceList,e.title,21,title:true,height:38);AtlasUi.Paragraph(_nativeReferenceList,e.body,15);AtlasUi.Divider(_nativeReferenceList);}}
     public void AtlasTokenDetails(TokenController token)

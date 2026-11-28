@@ -12,11 +12,19 @@ public static class AtlasUi
     public static readonly Color Muted = new Color(.38f,.43f,.33f,1);
     public static readonly Color Copper = new Color(.66f,.39f,.20f,1);
     public static readonly Color Light = new Color(.96f,.93f,.83f,1);
-    private static Font _body, _title;
+    private static Font _body;
+#if !UNITY_WEBGL || UNITY_EDITOR
+    private static Font _title;
+#endif
     private static TMPro.TMP_FontAsset _fileBrowserBody, _fileBrowserTitle;
     private static bool _fileBrowserFontsInitialized;
+#if UNITY_WEBGL && !UNITY_EDITOR
+    public static Font Body => _body != null ? _body : _body = Resources.Load<Font>("Fonts/LiberationSans");
+    public static Font Title => Body;
+#else
     public static Font Body => _body != null ? _body : _body = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
     public static Font Title => _title != null ? _title : _title = Font.CreateDynamicFontFromOSFont(new[]{"Georgia","Times New Roman"},32);
+#endif
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void RegisterFileBrowserStyle()

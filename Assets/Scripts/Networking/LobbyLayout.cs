@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
@@ -20,6 +20,12 @@ public partial class LobbyUI
         card.anchorMin=card.anchorMax=new Vector2(.5f,.5f);card.pivot=new Vector2(.5f,.5f);card.sizeDelta=new Vector2(1480,860);
         var art=AtlasUi.Panel(card,"Illustration",AtlasUi.Raised);AtlasUi.Place(art,0,140,580,720);
         var texture=Resources.Load<Texture2D>("Atlas/LobbyIllustration");if(texture!=null){var picture=AtlasUi.Node(art,"Artwork");AtlasUi.Fill(picture);var image=picture.gameObject.AddComponent<RawImage>();image.texture=texture;image.raycastTarget=false;art.gameObject.AddComponent<RectMask2D>();var fit=picture.gameObject.AddComponent<AspectRatioFitter>();fit.aspectMode=AspectRatioFitter.AspectMode.EnvelopeParent;fit.aspectRatio=(float)texture.width/texture.height;}
+        var versionPlate = AtlasUi.Panel(card, "VersionPlate", AtlasUi.Forest);
+        versionPlate.anchorMin = versionPlate.anchorMax = versionPlate.pivot = Vector2.zero;
+        versionPlate.anchoredPosition = new Vector2(24, 23);
+        var versionLabel = AtlasUi.Text(versionPlate, $"Версия {Application.version}", 14, AtlasUi.Light, height: 32);
+        versionPlate.sizeDelta = new Vector2(Mathf.Ceil(versionLabel.preferredWidth) + 24, 32);
+        AtlasUi.Fill(versionLabel.rectTransform, left: 12, right: 12);
         var brand=AtlasUi.Panel(card,"Brand",AtlasUi.Forest);AtlasUi.Place(brand,0,0,580,140);
         var logo=AtlasUi.Node(brand,"Logo");AtlasUi.Place(logo,30,4,520,94);AtlasUi.BrandImage(logo,"Branding/dicebound-logo",0,0,520,94);
         var sub=AtlasUi.Text(brand,"ВИРТУАЛЬНЫЙ СТОЛ ДЛЯ РОЛЕВЫХ ИГР",12,AtlasUi.Light,height:28);sub.name="BrandSubtitle";AtlasUi.Place(sub.rectTransform,35,98,510,28);
@@ -40,6 +46,11 @@ public partial class LobbyUI
         var settings=AtlasUi.Button(card,"Настройки",DisplaySettingsUI.OpenAtlas);AtlasUi.Place((RectTransform)settings.transform,1050,800,180,42);
         exitButton=AtlasUi.Button(card,"Закрыть игру",null);AtlasUi.Place((RectTransform)exitButton.transform,1250,800,185,42);
         _lobbyNavigation=new Selectable[]{nicknameInput,hostButton,_prepareButton,joinCodeInput,joinButton,settings,exitButton};
+#if UNITY_WEBGL && !UNITY_EDITOR
+        master.gameObject.SetActive(false);
+        exitButton.gameObject.SetActive(false);
+        _lobbyNavigation = new Selectable[] { nicknameInput, joinCodeInput, joinButton, settings };
+#endif
         for(int i=0;i<_lobbyNavigation.Length;i++)_lobbyNavigation[i].navigation=new Navigation{mode=Navigation.Mode.Explicit,selectOnUp=_lobbyNavigation[(i+_lobbyNavigation.Length-1)%_lobbyNavigation.Length],selectOnDown=_lobbyNavigation[(i+1)%_lobbyNavigation.Length]};
         FitLobby();
     }
@@ -58,7 +69,7 @@ public partial class LobbyUI
         PlaceLobbyControl(button.gameObject, top, height);
         VttUiSkin.ButtonStyle(button.GetComponent<Image>(), color);
         var text = button.GetComponentInChildren<Text>();
-        text.text = caption; text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        text.text = caption; text.font = AtlasUi.Body;
         text.color = VttUiSkin.Text; VttUiSkin.ButtonCaption(text, 16);
     }
 
@@ -67,7 +78,7 @@ public partial class LobbyUI
         PlaceLobbyControl(field.gameObject, top, 38);
         VttUiSkin.Surface(field.GetComponent<Image>(), VttUiSkin.Raised, 6);
         field.textComponent.color = VttUiSkin.Text; field.textComponent.fontSize = 16;
-        field.textComponent.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        field.textComponent.font = AtlasUi.Body;
         field.textComponent.fontStyle = FontStyle.Normal;
         field.textComponent.supportRichText = false;
         field.caretColor = VttUiSkin.Text; field.customCaretColor = true;
@@ -81,7 +92,7 @@ public partial class LobbyUI
         var label = new GameObject("LobbyLabel", typeof(RectTransform), typeof(Text));
         PlaceLobbyControl(label, top, height);
         var text = label.GetComponent<Text>(); text.text = value;
-        text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        text.font = AtlasUi.Body;
         text.fontSize = size; text.color = color; text.raycastTarget = false;
         text.fontStyle = bold ? FontStyle.Bold : FontStyle.Normal;
     }
@@ -91,8 +102,12 @@ public partial class LobbyUI
         if (_lobbyCard == null || _lobbyCanvas == null) return;
         float factor=Mathf.Max(.01f,_lobbyCanvas.scaleFactor);
         float w=Screen.width/factor,h=Screen.height/factor;
+        FitDesktopUpdate(w, h);
         _lobbyCard.localScale=Vector3.one;_lobbyCard.sizeDelta=new Vector2(w,h);
         float left=w*.40f,available=w-left,rightW=Mathf.Min(900,available-80),rightX=left+(available-rightW)*.5f,cardW=(rightW-24)/2;
+#if UNITY_WEBGL && !UNITY_EDITOR
+        cardW = Mathf.Min(430, rightW);
+#endif
         var art=(RectTransform)_lobbyCard.Find("Illustration");var brand=(RectTransform)_lobbyCard.Find("Brand");
         float brandHeight=Mathf.Clamp(h*.16f,90,140);AtlasUi.Place(brand,0,0,left,brandHeight);AtlasUi.Place(art,0,brandHeight,left,h-brandHeight);
         var logo=(RectTransform)brand.Find("Logo");AtlasUi.Place(logo,30,4,left-60,brandHeight-40);var logoImage=(RectTransform)logo.Find("DiceboundBrand");AtlasUi.Place(logoImage,0,0,left-60,brandHeight-40);var subtitle=brand.Find("BrandSubtitle").GetComponent<Text>();subtitle.fontSize=12;AtlasUi.Place(subtitle.rectTransform,34,brandHeight-32,left-60,22);
@@ -107,13 +122,20 @@ public partial class LobbyUI
         var codeLabel=player.GetChild(1).GetComponent<Text>();codeLabel.fontSize=14;AtlasUi.Place(codeLabel.rectTransform,22,91,cardW-44,26);AtlasUi.Place((RectTransform)joinCodeInput.transform,22,124,cardW-44,40);AtlasUi.Place((RectTransform)joinButton.transform,22,178,cardW-44,42);
         foreach(var button in new[]{hostButton,_prepareButton,joinButton})button.GetComponentInChildren<Text>().fontSize=16;joinCodeInput.textComponent.fontSize=17;
         AtlasUi.Place(statusText.rectTransform,rightX,cardsTop+ch+10,rightW,44);
+#if UNITY_WEBGL && !UNITY_EDITOR
+        AtlasUi.Place(player, rightX + (rightW - cardW) * .5f, cardsTop, cardW, ch);
+        var settings = _lobbyNavigation[3];
+        AtlasUi.Place((RectTransform)settings.transform, w - 225, h - 65, 185, 42);
+#else
         var settings=_lobbyNavigation[5];AtlasUi.Place((RectTransform)settings.transform,w-430,h-65,185,42);AtlasUi.Place((RectTransform)exitButton.transform,w-225,h-65,185,42);
+#endif
     }
 
     private void Update()
     {
         if (lobbyPanel == null || !lobbyPanel.activeInHierarchy) return;
         FitLobby();
+        ShowPendingDesktopUpdate();
         if (_isConnecting || GameplayInputGate.IsModalOpen || Keyboard.current?.tabKey.wasPressedThisFrame != true
             || _lobbyNavigation == null || EventSystem.current == null) return;
         int index = System.Array.FindIndex(_lobbyNavigation, s => s.gameObject == EventSystem.current.currentSelectedGameObject);

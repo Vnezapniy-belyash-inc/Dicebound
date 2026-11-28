@@ -144,6 +144,17 @@ public class GameNetworkManager : MonoBehaviour
 
     public NetworkManager NetManager => _networkManager;
 
+    internal static async System.Threading.Tasks.Task WaitForNetworkDelay(int milliseconds)
+    {
+#if UNITY_WEBGL && !UNITY_EDITOR
+        double deadline = Time.realtimeSinceStartupAsDouble + milliseconds / 1000.0;
+        while (Time.realtimeSinceStartupAsDouble < deadline)
+            await Awaitable.NextFrameAsync();
+#else
+        await System.Threading.Tasks.Task.Delay(milliseconds);
+#endif
+    }
+
     /// <summary>Полный сброс: шатдаун + ожидание завершения + сброс транспорта.</summary>
     public async System.Threading.Tasks.Task ShutdownAndReset()
     {
@@ -156,7 +167,7 @@ public class GameNetworkManager : MonoBehaviour
             if (_networkManager.IsListening) _networkManager.Shutdown();
             for (int tick = 0; tick < 30
                 && (_networkManager.IsListening || _networkManager.ShutdownInProgress); tick++)
-                await System.Threading.Tasks.Task.Delay(100);
+                await WaitForNetworkDelay(100);
             if (_networkManager.IsListening || _networkManager.ShutdownInProgress)
                 throw new System.TimeoutException("NetworkManager did not finish shutting down.");
         }

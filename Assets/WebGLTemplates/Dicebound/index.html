@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{{ PRODUCT_NAME }}}</title>
+  <style>
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+    #unity-container { position: fixed; inset: 0; background: #18352b; color: #f7f2e3; font: 14px system-ui, sans-serif; }
+    #unity-canvas { display: block; width: 100%; height: 100%; }
+    #unity-canvas:focus { outline: none; }
+    #unity-loading-bar {
+      position: absolute; inset: 0; display: grid; place-content: center; text-align: center;
+      background: #18352b; pointer-events: none;
+    }
+    #unity-loading-bar progress { width: min(16rem, 75vw); margin-top: 10px; accent-color: #c99866; }
+    #unity-warning {
+      position: absolute; inset: 12px 12px auto; z-index: 1; margin: 0 auto;
+      width: fit-content; max-width: min(36rem, 90vw);
+    }
+    #unity-warning p { margin: 0 0 4px; padding: 8px 12px; border-radius: 6px; background: #503b28; }
+    #unity-fullscreen-button {
+      position: absolute; right: max(6px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom));
+      width: 32px; height: 32px; padding: 0; border: 1px solid #f7f2e34d; border-radius: 8px;
+      background: #18352b; color: #fff; opacity: .55; cursor: pointer;
+      font: 24px/1 "Segoe UI Symbol", system-ui, sans-serif;
+    }
+    #unity-fullscreen-button:hover, #unity-fullscreen-button:focus-visible { opacity: 1; }
+    #unity-fullscreen-button:focus-visible { outline: 2px solid #e6b984; outline-offset: 2px; }
+  </style>
+</head>
+<body>
+  <main id="unity-container">
+    <canvas id="unity-canvas" tabindex="-1"></canvas>
+    <div id="unity-loading-bar" role="status">
+      <span>Загрузка Dicebound</span>
+      <progress max="1" value="0" aria-label="Загрузка Dicebound"></progress>
+    </div>
+    <div id="unity-warning" aria-live="polite"></div>
+    <button id="unity-fullscreen-button" type="button" hidden>
+      <span aria-hidden="true">⛶</span>
+    </button>
+  </main>
+  <script>
+    const container = document.querySelector("#unity-container");
+    const canvas = document.querySelector("#unity-canvas");
+    const loading = document.querySelector("#unity-loading-bar");
+    const progress = loading.querySelector("progress");
+    const warnings = document.querySelector("#unity-warning");
+    const fullscreen = document.querySelector("#unity-fullscreen-button");
+
+    function showBanner(message, type) {
+      const notice = document.createElement("p");
+      notice.textContent = message;
+      warnings.appendChild(notice);
+      if (type !== "error") setTimeout(() => notice.remove(), 5000);
+    }
+
+    function updateFullscreenButton() {
+      const active = document.fullscreenElement === container;
+      const label = active ? "Выйти из полноэкранного режима" : "Развернуть на весь экран";
+      fullscreen.setAttribute("aria-label", label);
+      fullscreen.title = label;
+    }
+
+    if (document.fullscreenEnabled) {
+      updateFullscreenButton();
+      fullscreen.hidden = false;
+      document.addEventListener("fullscreenchange", updateFullscreenButton);
+      fullscreen.addEventListener("click", async () => {
+        try {
+          if (document.fullscreenElement === container) await document.exitFullscreen();
+          else await container.requestFullscreen();
+        } catch {
+          showBanner("Браузер не разрешил перейти в полноэкранный режим.", "warning");
+        }
+      });
+    }
+
+    const config = {
+      dataUrl: "Build/{{{ DATA_FILENAME }}}",
+      frameworkUrl: "Build/{{{ FRAMEWORK_FILENAME }}}",
+      codeUrl: "Build/{{{ CODE_FILENAME }}}",
+#if SYMBOLS_FILENAME
+      symbolsUrl: "Build/{{{ SYMBOLS_FILENAME }}}",
+#endif
+      streamingAssetsUrl: "StreamingAssets",
+      companyName: {{{ JSON.stringify(COMPANY_NAME) }}},
+      productName: {{{ JSON.stringify(PRODUCT_NAME) }}},
+      productVersion: {{{ JSON.stringify(PRODUCT_VERSION) }}},
+      showBanner,
+    };
+
+    const loader = document.createElement("script");
+    loader.src = "Build/{{{ LOADER_FILENAME }}}";
+    loader.onload = () => {
+      createUnityInstance(canvas, config, value => { progress.value = value; })
+        .then(() => { loading.style.display = "none"; })
+        .catch(error => showBanner(String(error), "error"));
+    };
+    loader.onerror = () => showBanner("Не удалось загрузить Dicebound.", "error");
+    document.body.appendChild(loader);
+  </script>
+</body>
+</html>

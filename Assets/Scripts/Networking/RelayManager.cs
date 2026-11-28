@@ -10,7 +10,6 @@ using UnityEngine;
 
 /// <summary>
 /// Интеграция с Unity Relay: аллокация для хоста, подключение для клиента.
-/// API NGO 2.13+ — без RelayServerData, через SetHostRelayData/SetClientRelayData.
 /// </summary>
 public class RelayManager : MonoBehaviour
 {
@@ -85,7 +84,7 @@ public class RelayManager : MonoBehaviour
                 if (attempt > 1)
                 {
                     Debug.LogWarning($"[Relay] Join retry {attempt}/{maxAttempts}...");
-                    await Task.Delay(350 * attempt);
+                    await GameNetworkManager.WaitForNetworkDelay(350 * attempt);
                     ResetTransport();
                 }
 
@@ -114,6 +113,23 @@ public class RelayManager : MonoBehaviour
     private static void ApplyClientRelayData(JoinAllocation joinAllocation)
     {
         var transport = NetworkManager.Singleton.GetComponent<UnityTransport>();
+#if UNITY_WEBGL && !UNITY_EDITOR
+        var endpoint = joinAllocation.ServerEndpoints?.Find(candidate =>
+            candidate.ConnectionType == RelayServerEndpoint.ConnectionTypeWss);
+        if (endpoint == null)
+            throw new InvalidOperationException("Relay не предоставил адрес для подключения через браузер.");
+
+        transport.SetRelayServerData(new Unity.Networking.Transport.Relay.RelayServerData(
+            endpoint.Host,
+            (ushort)endpoint.Port,
+            joinAllocation.AllocationIdBytes,
+            joinAllocation.ConnectionData,
+            joinAllocation.HostConnectionData,
+            joinAllocation.Key,
+            isSecure: true,
+            isWebSocket: true));
+        transport.UseWebSockets = true;
+#else
         transport.SetClientRelayData(
             joinAllocation.RelayServer.IpV4,
             (ushort)joinAllocation.RelayServer.Port,
@@ -122,5 +138,6 @@ public class RelayManager : MonoBehaviour
             joinAllocation.ConnectionData,
             joinAllocation.HostConnectionData
         );
+#endif
     }
 }

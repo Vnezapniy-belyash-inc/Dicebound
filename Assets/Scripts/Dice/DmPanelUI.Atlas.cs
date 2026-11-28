@@ -101,7 +101,6 @@ public partial class DmPanelUI
     private Text _burmaldaStatus;
     private string _burmaldaRoster;
     private readonly Dictionary<ulong, Text> _burmaldaBalances = new();
-
     private void BuildBurmaldaPage(Transform content)
     {
         AtlasUi.Text(content, "Баланс игроков", 22, title: true, height: 34);
@@ -109,24 +108,23 @@ public partial class DmPanelUI
         _burmaldaPlayers = AtlasUi.Column(content, "BurmaldaPlayers", 0, 10);
         _burmaldaStatus = AtlasUi.Text(content, "", 16, AtlasUi.Muted, height: 34);
         AtlasUi.Text(content, "Проверка скинов", 22, title: true, height: 38);
-        AtlasUi.Text(content, "Создаёт пять тестовых токенов: дерево, бронза, серебро, золото и алмаз.", 16, AtlasUi.Muted, height: 46);
-        AtlasUi.Button(content, "Создать 5 токенов для теста скинов", CreateBurmaldaSamples, height: 44);
+        AtlasUi.Text(content, string.Join(" · ", System.Array.ConvertAll(MimicChestSkins.All, skin => skin.name)), 16, AtlasUi.Muted, height: 46);
+        AtlasUi.Button(content, $"Создать {MimicChestSkins.All.Length} токенов для теста скинов", CreateBurmaldaSamples, height: 44);
         AtlasUi.Text(content, "Тестовые токены удаляются обычным способом. Награды игроков не меняются.", 15, AtlasUi.Muted, height: 44);
     }
 
     private void CreateBurmaldaSamples()
     {
         if (!IsLocalHost || MimicChestSession.Instance == null || !MimicChestSession.Instance.IsMaster || TokenManager.Instance == null) return;
-        string[] names = { "Дерево", "Бронза", "Серебро", "Золото", "Алмаз" };
         int created = 0;
-        for (int tier = 0; tier < names.Length; tier++)
+        foreach (var skin in MimicChestSkins.All)
         {
-            var token = TokenManager.Instance.CreateTokenAsHost("Тест скина: " + names[tier], false);
+            var token = TokenManager.Instance.CreateTokenAsHost("Тест скина: " + skin.name, false);
             if (token == null) continue;
-            token.SetDebugCasinoSkin(tier);
+            token.ServerApplySkin(skin.id);
             created++;
         }
-        _burmaldaStatus.text = "Создано тестовых токенов: " + created + " из 5";
+        _burmaldaStatus.text = $"Создано тестовых токенов: {created} из {MimicChestSkins.All.Length}";
     }
 
     private void RefreshBurmalda()

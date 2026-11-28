@@ -425,7 +425,7 @@ public partial class HostSceneCurtain : MonoBehaviour
         var tipText = new GameObject("Text", typeof(RectTransform), typeof(Text));
         tipText.transform.SetParent(tipPanel.transform, false);
         _tipLabel = tipText.GetComponent<Text>();
-        _tipLabel.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        _tipLabel.font = AtlasUi.Body;
         _tipLabel.fontSize = 20;
         _tipLabel.resizeTextForBestFit = true;
         _tipLabel.resizeTextMinSize = 12;
@@ -446,7 +446,7 @@ public partial class HostSceneCurtain : MonoBehaviour
         labelGo.transform.SetParent(_overlayRoot.transform, false);
         var label = labelGo.AddComponent<Text>();
         _overlayLabel = label;
-        label.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        label.font = AtlasUi.Body;
         label.fontSize = 28;
         label.fontStyle = FontStyle.Bold;
         label.alignment = TextAnchor.MiddleCenter;
@@ -480,7 +480,7 @@ public partial class HostSceneCurtain : MonoBehaviour
         var labelGo = new GameObject("Label");
         labelGo.transform.SetParent(_hostIndicatorRoot.transform, false);
         var label = labelGo.AddComponent<Text>();
-        label.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        label.font = AtlasUi.Body;
         label.fontSize = 15;
         label.fontStyle = FontStyle.Bold;
         label.alignment = TextAnchor.MiddleCenter;

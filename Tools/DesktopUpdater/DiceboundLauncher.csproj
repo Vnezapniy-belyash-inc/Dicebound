@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DiceboundUpdateSource Condition="'$(DiceboundUpdateSource)' == ''">https://github.com/Vnezapniy-belyash-inc/Dicebound</DiceboundUpdateSource>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Velopack" Version="1.2.161" />
+    <AssemblyMetadata Include="DiceboundUpdateSource" Value="$(DiceboundUpdateSource)" />
+  </ItemGroup>
+</Project>

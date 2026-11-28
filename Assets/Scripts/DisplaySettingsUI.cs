@@ -18,7 +18,9 @@ public sealed partial class DisplaySettingsUI : MonoBehaviour
     private bool _pending;
     private int _section;
     private Vector2 _scroll;
+#if !UNITY_EDITOR && !UNITY_WEBGL
     private float _nextWindowCheck;
+#endif
     public static DisplaySettingsUI Instance { get; private set; }
     public static void OpenAtlas() => Instance?.OpenSection(0);
     public static void OpenControls() => Instance?.OpenSection(1);
@@ -66,7 +68,7 @@ public sealed partial class DisplaySettingsUI : MonoBehaviour
         AddResolution(Screen.width, Screen.height);
         _resolutions.Sort((a, b) => a.x != b.x ? a.x.CompareTo(b.x) : a.y.CompareTo(b.y));
         SelectCurrent();
-#if !UNITY_EDITOR
+#if !UNITY_EDITOR && !UNITY_WEBGL
         int width = PlayerPrefs.GetInt(WidthKey, Screen.width);
         int height = PlayerPrefs.GetInt(HeightKey, Screen.height);
         var mode = (FullScreenMode)PlayerPrefs.GetInt(ModeKey, (int)Screen.fullScreenMode);
@@ -95,7 +97,7 @@ public sealed partial class DisplaySettingsUI : MonoBehaviour
     private void Update()
     {
         UpdateAtlasSettings();
-#if !UNITY_EDITOR
+#if !UNITY_EDITOR && !UNITY_WEBGL
         // Keep controls readable in physically small resizable windows.
         if (Time.unscaledTime >= _nextWindowCheck && Screen.fullScreenMode == FullScreenMode.Windowed
             && (Screen.width < 960 || Screen.height < 640))

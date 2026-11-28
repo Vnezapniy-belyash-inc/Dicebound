@@ -245,6 +245,10 @@ public class TokenManager : MonoBehaviour
             masterData: source.CaptureMasterData());
         if (copy == null) return null;
 
+        int skinId = source.DisplayedSkinId;
+        if (MimicChestSession.Instance?.HasUnlockedSkin(copierClientId, skinId) == true)
+            copy.ServerApplySkin(skinId);
+
         byte[] portrait = TokenImageSync.GetPortraitBytesForCopy(source);
         if (portrait != null && portrait.Length > 0)
             TokenImageSync.BroadcastImage(copy.NetworkObjectId, portrait);
@@ -342,7 +346,8 @@ public class TokenManager : MonoBehaviour
         _names.Reserve(name);
         token.InitializeServerState(ownerId, hero, hidden, name, restored?.nameBase ?? basis,
             restored?.visionFeet ?? 0, restored?.id, controller, restored?.everyoneCanMove ?? false,
-            restored != null ? restored.ownerNickname : ownerId != NetworkManager.ServerClientId ? PlayerColors.GetNickname(ownerId) : null);
+            restored != null ? restored.ownerNickname : ownerId != NetworkManager.ServerClientId ? PlayerColors.GetNickname(ownerId) : null,
+            restored != null && (restored.skinId == -1 || MimicChestSkins.Find(restored.skinId) != null) ? restored.skinId : 0);
         netObj.SpawnWithObservers = false;
         netObj.SpawnWithOwnership(ownerId);
         netObj.DontDestroyWithOwner = true;

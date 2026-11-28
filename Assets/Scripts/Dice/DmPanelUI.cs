@@ -94,7 +94,7 @@ public partial class DmPanelUI : MonoBehaviour
 
     private void Start()
     {
-        _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        _font = AtlasUi.Body;
         BuildUI();
     }
 

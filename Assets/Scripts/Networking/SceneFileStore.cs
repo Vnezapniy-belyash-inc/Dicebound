@@ -1049,7 +1049,7 @@ public static class SceneFileStore
     public static SceneToken CaptureToken(TokenController token, GridManager grid) => new SceneToken {
         id = token.SceneId, name = token.TokenName, nameBase = token.NameBase,
         position = grid.WorldToGridCoordinates(token.CommittedPosition), scale = token.transform.localScale,
-        hidden = token.IsHidden, visionFeet = token.VisionFeet, portrait = Encode(token.GetPortraitJpg()),
+        hidden = token.IsHidden, visionFeet = token.VisionFeet, skinId = token.SavedSkinId, portrait = Encode(token.GetPortraitJpg()),
         hero = token.IsHero, everyoneCanMove = token.EveryoneCanMove,
         unassigned = token.ControllerClientId == ulong.MaxValue && string.IsNullOrEmpty(token.SavedOwnerNickname),
         ownerNickname = token.ControllerClientId != NetworkManager.ServerClientId

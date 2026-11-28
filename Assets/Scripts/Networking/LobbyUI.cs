@@ -57,6 +57,7 @@ public partial class LobbyUI : MonoBehaviour
             SaveNickname();
             _ = JoinSession(code, true);
         }
+        CheckForDesktopUpdate();
     }
 
     private void BuildPreparationButton()
@@ -116,6 +117,7 @@ public partial class LobbyUI : MonoBehaviour
 
     private void OnDestroy()
     {
+        StopDesktopUpdateWorker();
         CancelInvoke(nameof(TrySubscribeDisconnect));
         if (HostSceneCurtain.Instance != null)
             HostSceneCurtain.Instance.LocalSyncCompleted -= OpenInitialSceneWhenReady;
@@ -244,7 +246,7 @@ public partial class LobbyUI : MonoBehaviour
                 else if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
                     NetworkManager.Singleton.Shutdown();
 
-                await System.Threading.Tasks.Task.Delay(200);
+                await GameNetworkManager.WaitForNetworkDelay(200);
                 await RelayManager.Instance.JoinRelayAllocation(code);
                 CellMarker.EnsureRegistered();
                 SceneTransitionMarker.EnsureRegistered();
@@ -252,7 +254,7 @@ public partial class LobbyUI : MonoBehaviour
                     throw new System.InvalidOperationException("Не удалось запустить клиент.");
                 for (int tick = 0;
                     tick < 150 && !GameNetworkManager.Instance.IsConnected; tick++)
-                    await System.Threading.Tasks.Task.Delay(100);
+                    await GameNetworkManager.WaitForNetworkDelay(100);
                 if (!GameNetworkManager.Instance.IsConnected)
                     throw new System.TimeoutException("Сервер не ответил в течение 15 секунд.");
                 await WaitForPlayerRegistration();
@@ -285,7 +287,7 @@ public partial class LobbyUI : MonoBehaviour
                     SetInteractable(true);
                     return;
                 }
-                await System.Threading.Tasks.Task.Delay(1000 * attempt);
+                await GameNetworkManager.WaitForNetworkDelay(1000 * attempt);
             }
         }
     }
@@ -318,7 +320,7 @@ public partial class LobbyUI : MonoBehaviour
             if (nm != null && nm.IsConnectedClient
                 && PlayerColors.GetNickname(nm.LocalClientId) != null)
                 return;
-            await System.Threading.Tasks.Task.Delay(100);
+            await GameNetworkManager.WaitForNetworkDelay(100);
         }
         throw new System.TimeoutException("Не удалось получить данные игрока от сервера.");
     }

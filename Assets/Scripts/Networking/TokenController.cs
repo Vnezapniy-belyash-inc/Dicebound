@@ -19,31 +19,107 @@ public partial class TokenController : NetworkDraggable
     [Header("Appearance")]
     public Color defaultColor = new Color(0.4f, 0.45f, 0.55f);
 
-    private readonly NetworkVariable<int> _debugCasinoSkin = new(-1, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
-    public void SetDebugCasinoSkin(int tier)
+    private readonly NetworkVariable<int> _tokenSkin = new(-1, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private int _initialSkin;
+    private int _casinoSkin = int.MinValue;
+    public int SavedSkinId => _tokenSkin.Value;
+
+    private int EffectiveSkinId
     {
-        if (IsServer && IsSpawned) _debugCasinoSkin.Value = Mathf.Clamp(tier, 0, 4);
+        get
+        {
+            if (_tokenSkin.Value >= 0) return _tokenSkin.Value;
+            var session = MimicChestSession.Instance;
+            return session != null && session.Skins.TryGetValue(ControllerClientId, out int previous) ? previous : 0;
+        }
     }
-    private int _casinoSkin = -1;
-    private static readonly string[] CasinoSkinNames = { "Wood", "Bronze", "Silver", "Gold", "Diamond" };
+
+    internal bool CanChooseSkin => NetworkManager != null &&
+        NetworkPermissions.CanUploadTokenPortrait(NetworkManager.LocalClientId, this);
+
+    internal int DisplayedSkinId => EffectiveSkinId;
+
+    internal bool HasLocalSkin(int skinId) => skinId == 0 ||
+        MimicChestSession.Instance?.LocalProfile?.unlocked.Contains(skinId) == true;
+
+    internal void ChooseSkin(int skinId)
+    {
+        if (CanChooseSkin && HasLocalSkin(skinId)) SetTokenSkinRpc(skinId);
+    }
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+    private void SetTokenSkinRpc(int skinId, RpcParams rpcParams = default)
+    {
+        ulong sender = rpcParams.Receive.SenderClientId;
+        if (!IsServer || !NetworkPermissions.CanUploadTokenPortrait(sender, this) ||
+            MimicChestSkins.Find(skinId) == null ||
+            (skinId != 0 && MimicChestSession.Instance?.HasUnlockedSkin(sender, skinId) != true)) return;
+        _tokenSkin.Value = skinId;
+    }
+
+    internal void ServerApplySkin(int skinId)
+    {
+        if (IsServer && IsSpawned && MimicChestSkins.Find(skinId) != null) _tokenSkin.Value = skinId;
+    }
+
     private void UpdateCasinoSkin()
     {
-        int tier = 0;
-        var session = MimicChestSession.Instance;
-        if (session != null) session.Skins.TryGetValue(ControllerClientId, out tier);
-        if (_debugCasinoSkin.Value >= 0) tier = _debugCasinoSkin.Value;
-        tier = Mathf.Clamp(tier, 0, 4);
-        if (_casinoSkin == tier || _bodyMaterial == null) return;
-        var material = Resources.Load<Material>("TokenSkins/" + CasinoSkinNames[tier]);
+        int skinId = EffectiveSkinId;
+        if (_casinoSkin == skinId || _bodyMaterial == null) return;
+        var skin = MimicChestSkins.Find(skinId);
+        var material = Resources.Load<Material>("TokenSkins/" + (skin?.material ?? "Wood"));
         if (material == null) return;
         _bodyMaterial.CopyPropertiesFromMaterial(material);
-        UpdateDecorativeRing(tier);
-        _casinoSkin = tier;
+        UpdateDecorativeRing(skin?.ring ?? 0, skin?.texture);
+        UpdateHandsOnWoodRing(skinId == MimicChestSkins.Hands);
+        _casinoSkin = skinId;
         ApplyAppearance();
     }
+
     private GameObject _decorativeRing;
     private Mesh _ringMesh;
     private Material _ringMaterial;
+    private Material _metalRingMaterial;
+    private MeshFilter _handsOnWoodRing;
+
+    private void CreateHandsOnWoodRing()
+    {
+        var material = Resources.Load<Material>("TokenSkins/HandsOnWood");
+        if (material == null) return;
+        var overlay = new GameObject("HandsOnWoodRing", typeof(MeshFilter), typeof(MeshRenderer));
+        overlay.transform.SetParent(transform, false);
+        var renderer = overlay.GetComponent<MeshRenderer>();
+        renderer.sharedMaterial = material;
+        renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        _handsOnWoodRing = overlay.GetComponent<MeshFilter>();
+        overlay.SetActive(false);
+    }
+
+    private void UpdateHandsOnWoodRing(bool visible)
+    {
+        if (_handsOnWoodRing == null) return;
+        if (visible && _handsOnWoodRing.sharedMesh == null)
+        {
+            // The hands artwork has a 440-pixel body diameter on a 512-pixel canvas.
+            const float edge = .5f * 512f / 440f;
+            const float top = 1.02f;
+            var mesh = new Mesh
+            {
+                name = "HandsOnWoodRingMesh",
+                vertices = new[] {
+                    new Vector3(-edge, top, -edge), new Vector3(-edge, top, edge),
+                    new Vector3(edge, top, edge), new Vector3(edge, top, -edge)
+                },
+                uv = new[] { Vector2.zero, Vector2.up, Vector2.one, Vector2.right },
+                triangles = new[] { 0, 1, 2, 0, 2, 3 }
+            };
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            _handsOnWoodRing.sharedMesh = mesh;
+        }
+        _handsOnWoodRing.gameObject.SetActive(visible);
+    }
+
     private void CreateDecorativeRing()
     {
         var source = Resources.Load<Material>("TokenSkins/CartoonRing");
@@ -52,15 +128,27 @@ public partial class TokenController : NetworkDraggable
         _decorativeRing.transform.SetParent(transform, false);
         _ringMesh = new Mesh { name = "RewardRingMesh" };
         _ringMaterial = new Material(source);
+        _metalRingMaterial = source;
         _decorativeRing.GetComponent<MeshFilter>().sharedMesh = _ringMesh;
         _decorativeRing.GetComponent<MeshRenderer>().sharedMaterial = _ringMaterial;
         _decorativeRing.SetActive(false);
     }
-    private void UpdateDecorativeRing(int tier)
+    private void UpdateDecorativeRing(int tier, Texture2D artwork)
     {
         if (_decorativeRing == null) return;
-        _decorativeRing.SetActive(tier > 0);
-        if (tier == 0) return;
+        _decorativeRing.SetActive(tier > 0 || artwork != null);
+        if (tier == 0 && artwork == null) return;
+        _ringMaterial.CopyPropertiesFromMaterial(_metalRingMaterial);
+        if (artwork != null)
+        {
+            _ringMaterial.SetTexture("_BaseMap", artwork);
+            _ringMaterial.SetTexture("_BumpMap", null);
+            _ringMaterial.SetTexture("_EmissionMap", null);
+            _ringMaterial.DisableKeyword("_NORMALMAP");
+            _ringMaterial.DisableKeyword("_EMISSION");
+            _ringMaterial.SetFloat("_Metallic", .1f);
+            _ringMaterial.SetFloat("_Smoothness", .28f);
+        }
         const int segments = 128;
         var vertices = new Vector3[(segments + 1) * 2];
         var uv = new Vector2[vertices.Length];
@@ -75,7 +163,9 @@ public partial class TokenController : NetworkDraggable
             {
                 float radius = edge == 0 ? .397f : .502f;
                 vertices[i * 2 + edge] = new Vector3(direction.x * radius, 1.018f, direction.y * radius);
-                uv[i * 2 + edge] = center + direction * (edge == 0 ? .158f : .239f);
+                uv[i * 2 + edge] = artwork != null
+                    ? Vector2.one * .5f + direction * (radius / .502f * .5f)
+                    : center + direction * (edge == 0 ? .158f : .239f);
             }
             if (i == segments) continue;
             int t = i * 6, v = i * 2;
@@ -193,7 +283,7 @@ public partial class TokenController : NetworkDraggable
 
     /// <summary>Called by the host before NetworkShow can send an initial snapshot.</summary>
     public void InitializeServerState(ulong creator, bool hero, bool hidden, string tokenName, string nameBase,
-        int vision = 0, string sceneId = null, ulong? controller = null, bool shared = false, string savedOwner = null)
+        int vision = 0, string sceneId = null, ulong? controller = null, bool shared = false, string savedOwner = null, int skinId = 0)
     {
         if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer || IsSpawned) return;
         // Apply in OnNetworkSpawn, after NGO initializes variable serializers/permissions.
@@ -205,6 +295,7 @@ public partial class TokenController : NetworkDraggable
         _initialName = tokenName;
         _nameBase = nameBase;
         _initialVision = vision;
+        _initialSkin = skinId;
         _initialController = controller ?? creator; _initialShared = shared; SavedOwnerNickname = savedOwner;
         if (!string.IsNullOrEmpty(sceneId)) SceneId = sceneId;
     }
@@ -240,6 +331,7 @@ public partial class TokenController : NetworkDraggable
             }
         }
         CreateDecorativeRing();
+        CreateHandsOnWoodRing();
         _appearance = new TokenAppearance(transform);
     }
 
@@ -263,6 +355,7 @@ public partial class TokenController : NetworkDraggable
                 _netHidden.Value = _initialHidden;
                 _netVisionFeet.Value = _initialVision;
                 _netName.Value = new FixedString128Bytes(_initialName);
+                _tokenSkin.Value = _initialSkin;
                 _netController.Value = _initialController; _netSharedMove.Value = _initialShared;
                 _hasInitialServerState = false;
             }
@@ -940,6 +1033,8 @@ public partial class TokenController : NetworkDraggable
         _appearance?.Dispose();
         if (_ringMesh != null) Destroy(_ringMesh);
         if (_ringMaterial != null) Destroy(_ringMaterial);
+        if (_handsOnWoodRing != null && _handsOnWoodRing.sharedMesh != null)
+            Destroy(_handsOnWoodRing.sharedMesh);
         if (_bodyMaterial != null) Destroy(_bodyMaterial);
         if (_portraitMaterial != null) Destroy(_portraitMaterial);
         if (_portraitTexture != null) Destroy(_portraitTexture);
@@ -1039,6 +1134,7 @@ public partial class TokenController : NetworkDraggable
 
     private static TokenController _activeMenuToken;
     private bool _showMenu;
+    private bool _showTokenSkins;
     private Rect _menuRect;
     private string _visionInput = "0";
     private string _visionError;
@@ -1128,6 +1224,7 @@ public partial class TokenController : NetworkDraggable
     {
         if (_showMenu) { _menuClosedFrame = Time.frameCount; GameplayInputGate.MarkToolExit(); }
         _showMenu = false;
+        _showTokenSkins = false;
         _visionEditing = false;
         _masterEditing = false;
         _nameEditing = false;
@@ -1191,6 +1288,7 @@ public partial class TokenController : NetworkDraggable
             _activeMenuToken = this;
 
             _showMenu = true;
+            _showTokenSkins = false;
             _nameInput = TokenName;
             _nameEditing = false;
             _renameStatus = null;
@@ -1205,7 +1303,7 @@ public partial class TokenController : NetworkDraggable
             _statBlockPopup = false;
             Vector2 mousePos = mouse.position.ReadValue();
             bool ownActions = IsSpawner && !(IsHost && !ShowMasterStats);
-            float height = ShowMasterStats ? 782 : 156 + (ownActions ? 184 : 0) + (HasPublicStatBlock ? 62 : 0);
+            float height = (ShowMasterStats ? 782 : 156 + (ownActions ? 184 : 0) + (HasPublicStatBlock ? 62 : 0)) + (CanChooseSkin ? 36 : 0);
             _menuScroll = Vector2.zero;
             _menuContentHeight = height;
             _menuRect = new Rect(
@@ -1294,6 +1392,15 @@ public partial class TokenController : NetworkDraggable
 
     private void DrawTokenMenus()
     {
+        if (_showMenu)
+        {
+            bool own = IsSpawner && !(IsHost && !ShowMasterStats);
+            _menuContentHeight = (ShowMasterStats ? 782 : 156 + (own ? 184 : 0) + (HasPublicStatBlock ? 62 : 0))
+                + (CanChooseSkin ? 36 : 0);
+            if (_showTokenSkins && CanChooseSkin)
+                foreach (var skin in MimicChestSkins.All)
+                    if (HasLocalSkin(skin.id)) _menuContentHeight += 34;
+        }
         ClampMenuToScreen();
         if (MeasurementTool.Instance != null && MeasurementTool.Instance.IsLocalActive ||
             EffectPaintTool.Instance != null && EffectPaintTool.Instance.IsActive)
@@ -1340,6 +1447,25 @@ public partial class TokenController : NetworkDraggable
             GUI.EndScrollView();
 
             float y = _menuRect.y + 112f;
+            if (CanChooseSkin)
+            {
+                if (GUI.Button(new Rect(10, y, 240, 30), "Скин · " + (MimicChestSkins.Find(EffectiveSkinId)?.name ?? "Дерево"), VttUiSkin.ImGuiButton))
+                    _showTokenSkins = !_showTokenSkins;
+                y += 36;
+                if (_showTokenSkins)
+                {
+                    foreach (var skin in MimicChestSkins.All)
+                    {
+                        if (!HasLocalSkin(skin.id)) continue;
+                        if (GUI.Button(new Rect(20, y, 230, 30), skin.name, VttUiSkin.ImGuiButton))
+                        {
+                            ChooseSkin(skin.id);
+                            _showTokenSkins = false;
+                        }
+                        y += 34;
+                    }
+                }
+            }
             if (ownActions || ShowMasterStats)
             {
                 GUI.SetNextControlName("TokenNameInput");

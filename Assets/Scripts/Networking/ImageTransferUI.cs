@@ -55,7 +55,7 @@ public class ImageTransferUI : MonoBehaviour
 
     private void Awake()
     {
-        _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        _font = AtlasUi.Body;
         var root = new GameObject("ImageTransferCanvas", typeof(RectTransform),
             typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
         root.transform.SetParent(transform, false);

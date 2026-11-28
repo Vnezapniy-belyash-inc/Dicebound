@@ -69,6 +69,10 @@ public sealed class CharacterSheetUI : MonoBehaviour
 
     public void SetSheetVisible(bool show)
     {
+#if UNITY_WEBGL && !UNITY_EDITOR
+        if (show && IsSessionActive)
+            Application.OpenURL("https://longstoryshort.app/characters/list/");
+#else
         if (panel == null || (show && !IsSessionActive))
             return;
 
@@ -86,6 +90,7 @@ public sealed class CharacterSheetUI : MonoBehaviour
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
         if (show)
             browser?.RecenterIfControlsAreHidden();
+#endif
 #endif
     }
 

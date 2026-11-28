@@ -49,6 +49,9 @@
 ExportedObj/
 .consulo/
 *.csproj
+!/Tools/DesktopUpdater/DiceboundLauncher.csproj
+/Tools/DesktopUpdater/bin/
+/Tools/DesktopUpdater/obj/
 *.unityproj
 *.sln
 *.suo

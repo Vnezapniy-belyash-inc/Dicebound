@@ -2,89 +2,114 @@ using System;
 
 internal static class MimicChestRules
 {
-    internal const int Rows = 3;
-    internal const int Columns = 5;
-    internal const int StartingBalance = 135;
-    internal const int SpinCost = 5;
+    internal const int Rows = 3, Columns = 5, Wild = 8;
+    internal const int StartingBalance = 135, SpinCost = 5, FreeSpins = 10;
+    internal const int EpicBonusWin = 30, LegendaryBonusWin = 130;
     internal static readonly string[] SymbolNames =
-        { "torch", "shield", "sword", "potion", "scroll", "key", "crown", "d20" };
+        { "torch", "shield", "sword", "potion", "scroll", "key", "crown", "d20", "wild" };
 
-    private static readonly double[] Frequencies = { .246, .134, .12, .115, .11, .105, .09, .08 };
-    private static readonly double[] RepeatChances = { 0, .009, .009, .009, .009, .009, .08, .08 };
-    private static readonly double[] NewSymbolWeights = new double[Frequencies.Length];
-    private static readonly double NewSymbolTotal;
-
-    static MimicChestRules()
+    internal static readonly int[][] Lines =
     {
-        for (int i = 0; i < Frequencies.Length; i++)
-        {
-            NewSymbolWeights[i] = Frequencies[i] * (1 - RepeatChances[i]);
-            NewSymbolTotal += NewSymbolWeights[i];
-        }
-    }
+        new[] { 1, 1, 1, 1, 1 }, new[] { 0, 0, 0, 0, 0 },
+        new[] { 2, 2, 2, 2, 2 }, new[] { 0, 1, 2, 1, 0 }, new[] { 2, 1, 0, 1, 2 }
+    };
 
-    internal static int[,] Roll(Random random)
+    internal static readonly int[,] Pays =
+    {
+        { 6, 16, 47 }, { 8, 21, 58 }, { 10, 26, 73 }, { 11, 31, 84 },
+        { 14, 36, 99 }, { 16, 42, 113 }, { 21, 55, 146 }, { 26, 69, 183 }
+    };
+
+    internal static readonly int[,] BonusPays =
+    {
+        { 4, 10, 31 }, { 5, 14, 38 }, { 7, 17, 47 }, { 7, 20, 55 },
+        { 9, 23, 64 }, { 10, 27, 73 }, { 14, 36, 95 }, { 17, 45, 119 }
+    };
+
+    // Cumulative weights of the regular symbols. Wild occupies the remaining range.
+    private static readonly int[] SymbolCutoffs = { 210, 370, 510, 630, 740, 830, 900, 950 };
+
+    internal static int[,] Roll(Random random, bool bonus = false)
     {
         var grid = new int[Rows, Columns];
+        int totalWeight = SymbolCutoffs[Wild - 1] + (bonus ? 20 : 45);
         for (int row = 0; row < Rows; row++)
-        {
-            grid[row, 0] = Draw(random.NextDouble(), Frequencies);
-            for (int column = 1; column < Columns; column++)
+            for (int column = 0; column < Columns; column++)
             {
-                int previous = grid[row, column - 1];
-                grid[row, column] = random.NextDouble() < RepeatChances[previous]
-                    ? previous : Draw(random.NextDouble() * NewSymbolTotal, NewSymbolWeights);
+                int roll = random.Next(totalWeight);
+                int symbol = 0;
+                while (symbol < Wild && roll >= SymbolCutoffs[symbol]) symbol++;
+                grid[row, column] = symbol;
             }
-        }
         return grid;
     }
 
-    private static int Draw(double sample, double[] weights)
+    internal static bool StartsBonus(int[,] grid)
     {
-        for (int i = 0; i < weights.Length - 1; i++)
-        {
-            sample -= weights[i];
-            if (sample < 0) return i;
-        }
-        return weights.Length - 1;
+        int count = 0;
+        foreach (int symbol in grid)
+            if (symbol == Wild && ++count == 3) return true;
+        return false;
     }
 
-    internal static int EvaluateSkin(int[,] grid)
+    internal static int CaptureWilds(int[,] grid, int captured)
     {
-        int tier = 0;
         for (int row = 0; row < Rows; row++)
-            for (int start = 0; start < Columns;)
+            for (int column = 0; column < Columns; column++)
             {
-                int end = start + 1;
-                while (end < Columns && grid[row,end] == grid[row,start]) end++;
-                int length = end - start, symbol = grid[row,start];
-                if (row == 1 && length == 5) return 4;
-                if (length >= 4) tier = Math.Max(tier, symbol == 0 ? 1 : symbol >= 6 ? 3 : 2);
-                start = end;
+                int cell = CellBit(row, column);
+                if (grid[row, column] == Wild) captured |= cell;
+                if ((captured & cell) != 0) grid[row, column] = Wild;
             }
-        return tier;
+        return captured;
     }
 
-    internal static int Evaluate(int[,] grid, bool[,] winningCells)
+    internal static bool IsCaptured(int captured, int row, int column) =>
+        (captured & CellBit(row, column)) != 0;
+
+    private static int CellBit(int row, int column) => 1 << (row * Columns + column);
+
+    internal static int MigrateCaptured(int oldMask)
     {
-        Array.Clear(winningCells, 0, winningCells.Length);
-        int payout = 0;
-        for (int row = 0; row < Rows; row++)
+        int captured = 0;
+        for (int column = 0; column < Columns; column++)
         {
-            for (int start = 0; start < Columns;)
+            int oldRow = ((oldMask >> (2 * column)) & 3) - 1;
+            if (oldRow >= 0) captured |= CellBit(oldRow, column);
+        }
+        return captured;
+    }
+
+    internal static int Rarity(int bonusWin) => bonusWin switch
+    {
+        < EpicBonusWin => 1,
+        < LegendaryBonusWin => 2,
+        _ => 3
+    };
+
+    internal static int Evaluate(int[,] grid, int[] lengths, bool bonus = false)
+    {
+        var pays = bonus ? BonusPays : Pays;
+        int total = 0;
+        for (int line = 0; line < Lines.Length; line++)
+        {
+            int best = 0, bestLength = 0;
+            for (int symbol = 0; symbol < Wild; symbol++)
             {
-                int end = start + 1;
-                while (end < Columns && grid[row, end] == grid[row, start]) end++;
-                int length = end - start;
-                // Five cells can contain at most one disjoint run of three or more.
-                if (length >= 3)
+                int length = 0;
+                while (length < Columns)
                 {
-                    payout += length switch { 3 => 19, 4 => 30, _ => 60 };
-                    for (int column = start; column < end; column++) winningCells[row, column] = true;
+                    int cell = grid[Lines[line][length], length];
+                    if (cell != symbol && cell != Wild) break;
+                    length++;
                 }
-                start = end;
+                if (length < 3 || pays[symbol, length - 3] <= best) continue;
+                best = pays[symbol, length - 3];
+                bestLength = length;
             }
+            lengths[line] = bestLength;
+            total += best;
         }
-        return payout;
+        return total;
     }
 }

@@ -2,6 +2,8 @@ using System.Collections;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.InputSystem.UI;
 using UnityEngine.UI;
 using Button = UnityEngine.UI.Button;
@@ -13,8 +15,10 @@ using Text = UnityEngine.UI.Text;
 public sealed partial class MimicChestWindow : MonoBehaviour
 {
     private const string ResourcePath = "UI/MimicChest/";
-    private const string RussianCode = "БУРМАЛДА";
-    private const string LatinCode = "BURMALDA";
+    private const int ForegroundOrder = short.MaxValue;
+    // Physical positions for БУРМАЛДА on a Russian keyboard.
+    private static readonly Key[] OpenCode = { Key.Comma, Key.E, Key.H, Key.V, Key.F, Key.K, Key.L, Key.F };
+    private static readonly Key[] MoneyCode = { Key.H, Key.E, Key.S, Key.O, Key.Y, Key.A, Key.M };
     private const int Rows = MimicChestRules.Rows;
     private const int Columns = MimicChestRules.Columns;
     private const int CellSize = 196;
@@ -29,20 +33,15 @@ public sealed partial class MimicChestWindow : MonoBehaviour
     private readonly RectTransform[,] _beltCells = new RectTransform[Rows + 1, Columns];
     private readonly RawImage[,] _symbols = new RawImage[Rows + 1, Columns];
     private readonly RawImage[,] _winFrames = new RawImage[Rows, Columns];
-    private readonly bool[,] _winningCells = new bool[Rows, Columns];
-    private Keyboard _keyboard;
     private GameObject _modal;
     private RawImage _leverReady, _leverPulled;
     private Button _spinButton;
-    private Text _balanceLabel;
-    private RectTransform _balance, _payout;
-    private CanvasGroup _payoutOpacity;
-    private Texture2D[] _symbolTextures, _glyphTextures;
+    private Texture2D[] _symbolTextures;
     private int[,] _grid;
     private int _balanceValue = 0;
-    private int _russianPosition, _latinPosition;
+    private int _openPosition, _moneyPosition, _queuedGrants;
+    private bool _openQueued;
     private bool _spinning;
-    private Coroutine _rewardAnimation;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Bootstrap()
@@ -57,84 +56,112 @@ public sealed partial class MimicChestWindow : MonoBehaviour
     {
         MimicChestSession.Instance.Rolled += ReceiveRoll;
         MimicChestSession.Instance.SpinRejected += RejectSpin;
+        MimicChestSession.Instance.ProfileChanged += RefreshProfile;
     }
     private void RejectSpin() { _requestDeadline = 0; _spinning = false; if (_spinButton != null) RefreshBalance(); }
     private UnityEngine.UI.Outline _leverOutline;
 
     private float _requestDeadline;
-    private void ReceiveRoll(int[,] result) { _spinning = true; StartCoroutine(Spin(result)); }
+    private void ReceiveRoll(MimicChestSession.Receipt result)
+    {
+        if (_modal == null) return;
+        _spinning = true;
+        StartCoroutine(Spin(result));
+    }
 
     private void Update()
     {
+        if (_bonusGlow != null && _bonusGlow.isActiveAndEnabled)
+            _bonusGlow.color = new Color(1, 1, 1, .84f + .16f * Mathf.Sin(Time.unscaledTime * 2.6f));
         if (_leverOutline != null)
         {
             _leverOutline.enabled = _spinButton.interactable;
-            _leverOutline.effectColor = new Color(1f, .78f, .04f, Mathf.Lerp(.12f, 1f, Mathf.Pow(.5f + .5f * Mathf.Sin(Time.unscaledTime * 5f), .65f)));
+            _leverOutline.effectColor = new Color(1f, .78f, .04f, Mathf.Lerp(.12f, .32f, .5f + .5f * Mathf.Sin(Time.unscaledTime * 3f)));
         }
-        RefreshHelp();
-        if (_keyboard != Keyboard.current)
+        if (_openQueued)
         {
-            DetachKeyboard();
-            _keyboard = Keyboard.current;
-            if (_keyboard != null) _keyboard.onTextInput += ReadCode;
+            _openQueued = false;
+            OpenChest();
         }
-        if (!GameplayInputGate.AllowsKeyboardHotkeys) ResetCode();
-        if (_balance != null && !_spinning && _balanceValue != MimicChestSession.Instance.Balance)
-        { _balanceValue = MimicChestSession.Instance.Balance; RefreshBalance(); }
+        if (_queuedGrants > 0)
+        {
+            for (int i = 0; i < _queuedGrants; i++)
+                MimicChestSession.Instance.RedeemMoneyCode();
+            _queuedGrants = 0;
+        }
         if (_spinning && _requestDeadline > 0 && Time.unscaledTime > _requestDeadline)
         { _requestDeadline = 0; _spinning = false; RefreshBalance(); }
 
     }
 
-    private void OnDisable() => DetachKeyboard();
+    private void OnEnable() => InputSystem.onEvent += ReadKeyboardEvent;
+
+    private void OnDisable()
+    {
+        InputSystem.onEvent -= ReadKeyboardEvent;
+        ResetCode();
+    }
 
     private void OnApplicationFocus(bool focused)
     {
         if (!focused) ResetCode();
     }
 
-    private void DetachKeyboard()
+    private void ResetCode()
     {
-        if (_keyboard != null) _keyboard.onTextInput -= ReadCode;
-        _keyboard = null;
-        ResetCode();
+        _openPosition = _moneyPosition = _queuedGrants = 0;
+        _openQueued = false;
     }
 
-    private void ResetCode() => _russianPosition = _latinPosition = 0;
-
-    private void ReadCode(char character)
+    private void ReadKeyboardEvent(InputEventPtr inputEvent, InputDevice device)
     {
-        if (!GameplayInputGate.AllowsKeyboardHotkeys || _keyboard == null ||
-            _keyboard.ctrlKey.isPressed || _keyboard.altKey.isPressed || _keyboard.leftMetaKey.isPressed ||
-            _keyboard.rightMetaKey.isPressed)
+        if (device is not Keyboard keyboard ||
+            (!inputEvent.IsA<StateEvent>() && !inputEvent.IsA<DeltaStateEvent>())) return;
+
+        bool chestOpen = _modal != null && _modal.activeInHierarchy;
+        bool allowMoney = GameplayInputGate.AllowsKeyboardHotkeys ||
+            (chestOpen && !GameplayInputGate.IsTextInputFocused && !GameplayInputGate.IsHostCurtainBlocking &&
+             !HostSceneCurtain.IsLoadingScreenVisible);
+        if (!allowMoney || keyboard.ctrlKey.isPressed || keyboard.altKey.isPressed ||
+            keyboard.leftMetaKey.isPressed || keyboard.rightMetaKey.isPressed)
         {
             ResetCode();
             return;
         }
 
-        character = char.ToUpperInvariant(character);
-        bool russian = AdvanceCode(character, RussianCode, ref _russianPosition);
-        bool latin = AdvanceCode(character, LatinCode, ref _latinPosition);
-        if (!russian && !latin) return;
+        foreach (var control in inputEvent.EnumerateChangedControls(keyboard))
+        {
+            if (control is not KeyControl key || key.ReadValueFromEvent(inputEvent) < .5f ||
+                key.keyCode is Key.LeftShift or Key.RightShift) continue;
+            if (!chestOpen && AdvanceCode(key.keyCode, OpenCode, ref _openPosition)) _openQueued = true;
+            if (AdvanceCode(key.keyCode, MoneyCode, ref _moneyPosition)) _queuedGrants++;
+        }
+    }
 
-        ResetCode();
+    private void OpenChest()
+    {
         if (_modal == null) BuildWindow();
         if (EventSystem.current == null)
             new GameObject("EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule));
         _modal.SetActive(true);
+        RefreshProfile();
     }
 
-    private static bool AdvanceCode(char character, string code, ref int position)
+    private static bool AdvanceCode(Key key, Key[] code, ref int position)
     {
-        position = character == code[position] ? position + 1 : character == code[0] ? 1 : 0;
-        return position == code.Length;
+        position = key == code[position] ? position + 1 : key == code[0] ? 1 : 0;
+        if (position < code.Length) return false;
+        position = 0;
+        return true;
     }
 
     private void BuildWindow()
     {
         var screen = new GameObject("MimicChestCanvas", typeof(Canvas), typeof(CanvasScaler));
         screen.transform.SetParent(transform, false);
-        screen.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
+        var canvas = screen.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = ForegroundOrder;
         var scaler = screen.GetComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
         scaler.referenceResolution = new Vector2(1460, 1280);
@@ -148,10 +175,6 @@ public sealed partial class MimicChestWindow : MonoBehaviour
         AddImage(chest, "Cabinet", 0, 0, 1340, 1174, Load("machine-background"));
 
         _symbolTextures = System.Array.ConvertAll(MimicChestRules.SymbolNames, name => Load("ReelSymbols/" + name));
-        _glyphTextures = new Texture2D[11];
-        for (int i = 0; i < 10; i++) _glyphTextures[i] = Load("RewardGlyphs/" + i);
-        _glyphTextures[10] = Load("RewardGlyphs/plus");
-
         var reel = Load("reel-frame");
         var highlight = Load("winning-cell-frame");
         for (int column = 0; column < Columns; column++)
@@ -178,37 +201,36 @@ public sealed partial class MimicChestWindow : MonoBehaviour
             }
         }
 
+        BuildBonusGlow(chest);
+
         _leverReady = AddImage(chest, "LeverRaised", 1121, 404, 226, 452, Load("pull-lever-front-ready"));
         _leverPulled = AddImage(chest, "LeverPulled", 1146, 658, 176, 191, Load("pull-lever-front-pulled"));
         _leverPulled.enabled = false;
         _leverOutline = _leverReady.gameObject.AddComponent<UnityEngine.UI.Outline>();
         _leverOutline.effectDistance = new Vector2(8, -8);
         _leverOutline.useGraphicAlpha = true;
-        _spinButton = AddButton(chest, "PullLever", 1121, 404, 219, 452, Color.clear);
-        _spinButton.onClick.AddListener(StartSpin);
+        _leverButton = AddButton(chest, "PullLever", 1121, 404, 219, 452, Color.clear);
+        _leverButton.onClick.AddListener(StartSpin);
 
-        _balanceLabel = AddText(chest, "BalanceLabel", 415, 963, 510, 40, "ЖЕТОНЫ", 26,
-            new Color32(60, 26, 10, 255));
-        _balance = AddRect(chest, "Balance", 670, 998, 0, 0);
-        _payout = AddRect(chest, "Payout", 0, 0, 0, 0);
-        _payoutOpacity = _payout.gameObject.AddComponent<CanvasGroup>();
-        _payout.gameObject.SetActive(false);
-
-        var close = AddButton(chest, "Close", 1282, 10, 54, 54, new Color32(67, 28, 21, 255));
-        AddText(close.transform, "CloseLabel", 0, 0, 54, 54, "×", 44, new Color32(255, 225, 160, 255));
+        var close = BuildConsole(chest);
         _modal = UiModalScope.Wrap(chest.gameObject, close);
+        _modal.GetComponent<Canvas>().sortingOrder = ForegroundOrder;
         _modal.GetComponent<UiModalScope>().dismiss = Close;
-        close.onClick.AddListener(Close);
-
+        BuildEffects(chest);
         BuildHelp(chest);
-        _grid = MimicChestRules.Roll(_random);
+        _grid = MimicChestSession.Instance.LocalProfile?.receipt?.Grid() ?? MimicChestRules.Roll(_random);
         ShowGrid();
-        RefreshBalance();
+        RefreshProfile();
     }
 
     private void Close()
     {
-        _helpPinned = false;
+        if (_continueResult != null && _continueResult.gameObject.activeInHierarchy)
+        {
+            _resultAcknowledged = true;
+            return;
+        }
+        _collectionPanel.gameObject.SetActive(false);
         if (_helpPanel != null) _helpPanel.gameObject.SetActive(false);
         _modal.SetActive(false);
         ResetCode();
@@ -216,25 +238,28 @@ public sealed partial class MimicChestWindow : MonoBehaviour
 
     private void StartSpin()
     {
-        if (_spinning || _balanceValue < MimicChestRules.SpinCost) return;
+        if (_spinning || !MimicChestSession.Instance.CanSpin) return;
         _requestDeadline = Time.unscaledTime + 8;
         _spinning = true;
         if (!MimicChestSession.Instance.Spin()) _spinning = false;
         RefreshBalance();
     }
 
-    private IEnumerator Spin(int[,] result)
+    private IEnumerator Spin(MimicChestSession.Receipt receipt)
     {
         _requestDeadline = 0;
-        foreach (var frame in _winFrames) frame.enabled = false;
-        if (_rewardAnimation != null) StopCoroutine(_rewardAnimation);
-        _payout.gameObject.SetActive(false);
+        int[,] result = receipt.Grid();
+        ClearEffects();
+        ShowLocks(receipt.before);
+        _collectionPanel.gameObject.SetActive(false);
+        _helpPanel.gameObject.SetActive(false);
+        _spinButton.interactable = _leverButton.interactable = false;
         var belts = new int[Columns][];
         for (int column = 0; column < Columns; column++)
         {
             int steps = 7 + column * 2;
             var belt = new int[steps + Rows + 1];
-            for (int i = 0; i < belt.Length; i++) belt[i] = _random.Next(_symbolTextures.Length);
+            for (int i = 0; i < belt.Length; i++) belt[i] = _random.Next(MimicChestRules.Wild);
             for (int row = 0; row < Rows; row++)
             {
                 belt[row + 1] = result[row, column];
@@ -247,6 +272,7 @@ public sealed partial class MimicChestWindow : MonoBehaviour
         const float firstStop = 0.72f;
         const float stopInterval = 0.17f;
         const float leverHold = 0.23f;
+        int stopped = 0;
         while (elapsed < firstStop + (Columns - 1) * stopInterval)
         {
             _leverReady.enabled = elapsed >= leverHold;
@@ -256,23 +282,25 @@ public sealed partial class MimicChestWindow : MonoBehaviour
                 float progress = Mathf.Clamp01(elapsed / (firstStop + column * stopInterval));
                 DrawBelt(column, belts[column], progress);
             }
+            while (stopped < Columns && elapsed >= firstStop + stopped * stopInterval)
+                RevealWilds(result, stopped++, receipt.before);
+            UpdateWilds(Time.unscaledTime);
             yield return null;
             elapsed += Time.unscaledDeltaTime;
         }
 
         _grid = result;
         ShowGrid();
-        int payout = MimicChestRules.Evaluate(result, _winningCells);
-        for (int row = 0; row < Rows; row++)
-            for (int column = 0; column < Columns; column++)
-                _winFrames[row, column].enabled = _winningCells[row, column];
-
-        _balanceValue = MimicChestSession.Instance.Balance;
-        _spinning = false;
+        while (stopped < Columns) RevealWilds(result, stopped++, receipt.before);
         _leverReady.enabled = true;
         _leverPulled.enabled = false;
-        RefreshBalance();
-        if (payout > 0 && _modal.activeSelf) _rewardAnimation = StartCoroutine(FloatReward(payout));
+        if (_modal.activeInHierarchy) yield return Present(receipt);
+        else ClearEffects();
+
+        _spinning = false;
+        RefreshProfile();
+        if (receipt.endedBonus && _modal.activeInHierarchy && _spinButton.interactable)
+            _spinButton.Select();
     }
 
     private void DrawBelt(int column, int[] belt, float progress)
@@ -288,7 +316,7 @@ public sealed partial class MimicChestWindow : MonoBehaviour
             var cell = _beltCells[i, column];
             cell.anchoredPosition = new Vector2(0, ReelInteriorInset - (i - 1) * CellSize - shift);
             var symbol = _symbols[i, column];
-            symbol.texture = _symbolTextures[belt[steps - travelled + i]];
+            symbol.texture = _symbolTextures[belt[steps - travelled + i]] ?? _symbolTextures[6];
             Place(symbol.rectTransform, SymbolInset - ReelInteriorInset, SymbolInset - stretch / 2,
                 SymbolSize, SymbolSize + stretch);
             symbol.color = new Color(1, 1, 1, 1 - 0.20f * remaining);
@@ -305,74 +333,34 @@ public sealed partial class MimicChestWindow : MonoBehaviour
                 _beltCells[row + 1, column].anchoredPosition = new Vector2(0, ReelInteriorInset - row * CellSize);
                 var symbol = _symbols[row + 1, column];
                 symbol.color = Color.white;
-                symbol.texture = _symbolTextures[_grid[row, column]];
+                symbol.texture = _symbolTextures[_grid[row, column]] ?? _symbolTextures[6];
                 Place(symbol.rectTransform, SymbolInset - ReelInteriorInset, SymbolInset,
                     SymbolSize, SymbolSize);
             }
         }
     }
 
-    private void RefreshBalance()
+    private void RefreshBalance() => UpdateConsole();
+
+    private void RefreshProfile()
     {
-        bool affordable = _balanceValue >= MimicChestRules.SpinCost;
-        _spinButton.interactable = affordable && !_spinning;
-        _balanceLabel.text = affordable ? "ЖЕТОНЫ" : "НЕДОСТАТОЧНО ЖЕТОНОВ";
-        _leverReady.color = affordable || _spinning ? Color.white : new Color(0.65f, 0.65f, 0.65f);
-        DrawAmount(_balance, _balanceValue.ToString(System.Globalization.CultureInfo.InvariantCulture), 63);
+        if (_bankDigits == null || _spinning) return;
+        var profile = MimicChestSession.Instance.LocalProfile;
+        _balanceValue = profile?.balance ?? 0;
+        RefreshBalance();
+        DisplayBonus(profile?.remaining ?? 0);
+        _winLabel.text = "ВЫИГРЫШ";
+        int lastWin = profile?.receipt?.payout ?? 0;
+        _winDigits.text = lastWin.ToString();
+        if (profile != null && profile.remaining > 0 && profile.receipt != null)
+        {
+            _grid = profile.receipt.Grid();
+            ShowGrid();
+        }
+        ShowLocks(profile?.captured ?? 0);
+        if (_collectionPanel.gameObject.activeSelf) RefreshCollection();
     }
 
-    private IEnumerator FloatReward(int payout)
-    {
-        int firstRow = Rows, firstColumn = Columns, lastColumn = 0;
-        for (int row = 0; row < Rows; row++)
-        {
-            for (int column = 0; column < Columns; column++)
-            {
-                if (!_winningCells[row, column]) continue;
-                firstRow = Mathf.Min(firstRow, row);
-                firstColumn = Mathf.Min(firstColumn, column);
-                lastColumn = Mathf.Max(lastColumn, column);
-            }
-        }
-        float x = ReelX + (firstColumn + lastColumn + 1) * CellSize / 2f;
-        float y = ReelY + firstRow * CellSize + 40;
-        DrawAmount(_payout, "+" + payout.ToString(System.Globalization.CultureInfo.InvariantCulture), 96);
-        _payout.gameObject.SetActive(true);
-        for (float elapsed = 0; elapsed < 1.15f; elapsed += Time.unscaledDeltaTime)
-        {
-            Place(_payout, x, y - elapsed * 100, 0, 0);
-            _payoutOpacity.alpha = 1 - Mathf.InverseLerp(0.65f, 1.15f, elapsed);
-            yield return null;
-        }
-        _payout.gameObject.SetActive(false);
-        _rewardAnimation = null;
-    }
-
-    private void DrawAmount(RectTransform parent, string value, float height)
-    {
-        foreach (Transform child in parent)
-        {
-            child.gameObject.SetActive(false);
-            Destroy(child.gameObject);
-        }
-        float width = 3 * (value.Length - 1);
-        foreach (char glyph in value) width += GlyphWidth(glyph, height);
-        float x = -width / 2;
-        foreach (char glyph in value)
-        {
-            float glyphWidth = GlyphWidth(glyph, height);
-            AddImage(parent, "Glyph", x, 0, glyphWidth, height, _glyphTextures[GlyphIndex(glyph)]);
-            x += glyphWidth + 3;
-        }
-    }
-
-    private float GlyphWidth(char glyph, float height)
-    {
-        var texture = _glyphTextures[GlyphIndex(glyph)];
-        return height * texture.width / texture.height;
-    }
-
-    private static int GlyphIndex(char glyph) => glyph == '+' ? 10 : glyph - '0';
     private static Texture2D Load(string path) => Resources.Load<Texture2D>(ResourcePath + path);
 
     private static RectTransform AddRect(Transform parent, string name, float x, float y, float width, float height)

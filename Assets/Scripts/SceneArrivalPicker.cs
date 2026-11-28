@@ -157,7 +157,7 @@ public sealed class SceneArrivalPicker : MonoBehaviour, IPointerClickHandler
     private static Text Label(Transform parent, string text, Vector2 size, Vector2 position)
     {
         var label = Rect(parent, "Label", size, position).gameObject.AddComponent<Text>();
-        label.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); label.fontSize = 14;
+        label.font = AtlasUi.Body; label.fontSize = 14;
         label.color = VttUiSkin.Text; label.text = text; label.alignment = TextAnchor.MiddleCenter;
         label.supportRichText = false;
         label.raycastTarget = false; return label;

@@ -1,0 +1,18 @@
+{
+  "skins": [
+    { "id": 0, "name": "Дерево", "material": "Wood", "ring": 0, "rarity": 0 },
+    { "id": 1, "name": "Бронза", "material": "Bronze", "ring": 1, "rarity": 1 },
+    { "id": 2, "name": "Серебро", "material": "Silver", "ring": 2, "rarity": 1 },
+    { "id": 3, "name": "Золото", "material": "Gold", "ring": 3, "rarity": 2 },
+    { "id": 4, "name": "Алмаз", "material": "Diamond", "ring": 4, "rarity": 3 },
+    { "id": 5, "name": "Руки", "material": "Wood", "rarity": 1 },
+    { "id": 7, "name": "Пончик", "material": "Wood", "art": "RingDonut", "rarity": 1 },
+    { "id": 8, "name": "Куб", "material": "Wood", "art": "RingOoze", "rarity": 1 },
+    { "id": 9, "name": "Waterdeep", "material": "Wood", "art": "RingWaterdeep", "rarity": 1 },
+    { "id": 10, "name": "Сокровища", "material": "Wood", "art": "RingHoard", "rarity": 1 },
+    { "id": 11, "name": "Мимик", "material": "Wood", "art": "RingMimic", "rarity": 2 },
+    { "id": 12, "name": "Чешуя", "material": "Wood", "art": "RingWyvern", "rarity": 2 },
+    { "id": 13, "name": "Missing Texture", "material": "Wood", "art": "RingMissing", "rarity": 2 },
+    { "id": 14, "name": "Печать", "material": "Wood", "art": "RingDemonic", "rarity": 3 }
+  ]
+}

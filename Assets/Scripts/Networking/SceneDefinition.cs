@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -30,6 +30,7 @@ using UnityEngine;
     public bool hero, everyoneCanMove, unassigned;
     public string ownerNickname;
     public int visionFeet;
+    public int skinId = -1;
 }
 [Serializable] public sealed class SavedFog
 {
