@@ -42,6 +42,9 @@ public class CameraMovement : MonoBehaviour
     private Quaternion _normalRotation;
 
     private Camera _cam;
+    private bool _touchGesture;
+    private Vector2 _touchCenter;
+    private float _touchDistance;
 
     private void Awake()
     {
@@ -57,6 +60,7 @@ public class CameraMovement : MonoBehaviour
 
     private void Update()
     {
+        if (HandleTouchCamera()) return;
         if (!GameplayInputGate.AllowsWorldPointerInput)
         {
             _panning = false;
@@ -76,6 +80,52 @@ public class CameraMovement : MonoBehaviour
             HandleFreeMode(k, m);
         else
             HandleNormalMode(k, m);
+    }
+
+    private bool HandleTouchCamera()
+    {
+        var screen = Touchscreen.current;
+        Vector2 first = default, second = default;
+        int count = 0;
+        if (screen != null)
+            foreach (var finger in screen.touches)
+                if (finger.press.isPressed)
+                {
+                    if (count == 0) first = finger.position.ReadValue();
+                    if (count == 1) second = finger.position.ReadValue();
+                    count++;
+                }
+        if (count != 2 || GameplayInputGate.IsModalOpen || GameplayInputGate.IsHostCurtainBlocking || GameplayInputGate.IsTextInputFocused)
+        {
+            _touchGesture = false;
+            return false;
+        }
+        Vector2 center = (first + second) * .5f;
+        float distance = Vector2.Distance(first, second);
+        if (!_touchGesture)
+        {
+            if (GameplayInputGate.IsPointerOverUI) return true;
+            _touchGesture = true;
+        }
+        else
+        {
+            var plane = new Plane(Vector3.up, Vector3.zero);
+            var previousRay = _cam.ScreenPointToRay(_touchCenter);
+            var currentRay = _cam.ScreenPointToRay(center);
+            if (plane.Raycast(previousRay, out float previousDistance) && plane.Raycast(currentRay, out float currentDistance))
+                transform.position += previousRay.GetPoint(previousDistance) - currentRay.GetPoint(currentDistance);
+            float ratio = _touchDistance / Mathf.Max(1, distance);
+            if (plane.Raycast(_cam.ScreenPointToRay(center), out float zoomDistance))
+            {
+                Vector3 focus = _cam.ScreenPointToRay(center).GetPoint(zoomDistance);
+                Vector3 offset = transform.position - focus;
+                float length = Mathf.Clamp(offset.magnitude * ratio, 2, 200);
+                transform.position = focus + offset.normalized * length;
+            }
+        }
+        _touchCenter = center;
+        _touchDistance = distance;
+        return true;
     }
 
     public void ToggleMode()

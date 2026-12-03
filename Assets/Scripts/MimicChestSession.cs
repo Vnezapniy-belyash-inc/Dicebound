@@ -137,15 +137,20 @@ public sealed class MimicChestSession : MonoBehaviour
 
     internal static bool UpgradeProfile(Profile profile)
     {
-        if (profile.rulesVersion >= 1) return false;
-        profile.rulesVersion = 1;
-        profile.captured = MimicChestRules.MigrateCaptured(profile.captured);
-        if (profile.remaining > 0) profile.remaining += MimicChestRules.FreeSpins - 8;
-        if (profile.receipt != null)
+        if (profile.rulesVersion >= 2) return false;
+        if (profile.rulesVersion < 1)
         {
-            profile.receipt.before = MimicChestRules.MigrateCaptured(profile.receipt.before);
-            profile.receipt.captured = MimicChestRules.MigrateCaptured(profile.receipt.captured);
+            profile.captured = MimicChestRules.MigrateCaptured(profile.captured);
+            if (profile.remaining > 0) profile.remaining += MimicChestRules.FreeSpins - 8;
+            if (profile.receipt != null)
+            {
+                profile.receipt.before = MimicChestRules.MigrateCaptured(profile.receipt.before);
+                profile.receipt.captured = MimicChestRules.MigrateCaptured(profile.receipt.captured);
+            }
         }
+
+        profile.balance = MimicChestRules.StartingBalance;
+        profile.rulesVersion = 2;
         return true;
     }
 

@@ -46,25 +46,23 @@ public class GridManager : MonoBehaviour
     public void RestoreGrid(int width, int height, float size, Vector3 origin, Quaternion rotation)
     {
         gridWidth = width; gridHeight = height; cellSize = size;
-        if (_gridLinesParent != null) { _gridLinesParent.SetActive(false); Destroy(_gridLinesParent); }
-        _hLines.Clear(); _vLines.Clear(); _gridLinesParent = null; _gridCreated = false;
         _hasVisualBounds = false; ClearOccupiedCells();
-        SetBounds(new Bounds(origin, new Vector3(width * size, 0.1f, height * size)), rotation);
+        ApplyBounds(new Bounds(origin, new Vector3(width * size, 0.1f, height * size)), rotation);
     }
 
     private GameObject _gridLinesParent;
     private GameObject _wallsParent;
     private readonly GameObject[] _wallObjs = new GameObject[4];
     private Vector3 _cachedWallSize = Vector3.zero;
-    private List<GameObject> _hLines = new();
-    private List<GameObject> _vLines = new();
+    private Mesh _gridMesh;
+    private readonly List<Vector3> _gridVertices = new();
+    private readonly List<int> _gridIndices = new();
     private Bounds _mapBounds;
     private Bounds _visualMapBounds;
     private bool _hasVisualBounds;
     private int _lastVisualMarginCells = -1;
     private float _visibleMinX, _visibleMaxX, _visibleMinZ, _visibleMaxZ;
     private Quaternion _mapRotation = Quaternion.identity;
-    private bool _gridCreated;
     private Material _gridMaterial;
 
     // Реестр занятых клеток (для предотвращения наложения токенов)
@@ -83,13 +81,18 @@ public class GridManager : MonoBehaviour
 
     public void SetBounds(Bounds mapBounds, Quaternion mapRotation)
     {
-        if (_gridCreated && _gridLinesParent != null && Approximately(_mapBounds.center, mapBounds.center)
+        if (_gridLinesParent != null && Approximately(_mapBounds.center, mapBounds.center)
             && Approximately(_mapBounds.size, mapBounds.size)
             && Quaternion.Angle(_mapRotation, mapRotation) < 0.01f)
             return;
+        ApplyBounds(mapBounds, mapRotation);
+    }
+
+    private void ApplyBounds(Bounds mapBounds, Quaternion mapRotation)
+    {
         _mapBounds = mapBounds;
         _mapRotation = mapRotation;
-        if (!_gridCreated) GenerateFullGrid();
+        if (_gridLinesParent == null) CreateGridRenderer();
         _gridLinesParent.transform.position = _mapBounds.center + Vector3.up * yOffset;
         _gridLinesParent.transform.rotation = _mapRotation;
         if (!_hasVisualBounds) _visualMapBounds = mapBounds;
@@ -99,7 +102,7 @@ public class GridManager : MonoBehaviour
     /// <summary>Обрезает сетку по карте, а стенки размещает за её краем.</summary>
     public void SetVisualBounds(Bounds imageBounds)
     {
-        if (!_gridCreated) return;
+        if (_gridLinesParent == null) return;
         if (_hasVisualBounds && _lastVisualMarginCells == visibleMarginCells
             && Approximately(_visualMapBounds.center, imageBounds.center)
             && Approximately(_visualMapBounds.size, imageBounds.size)) return;
@@ -141,134 +144,76 @@ public class GridManager : MonoBehaviour
             wallMaxX - wallMinX, 0.1f, wallMaxZ - wallMinZ)));
     }
 
-    // ═══ Создание полной сетки 100×100 (один раз) ═══
-
-    void GenerateFullGrid()
+    private void CreateGridRenderer()
     {
-        if (yOffset < 0.005f) yOffset = 0.005f;
-        if (_gridLinesParent != null)
-        {
-            if (Application.isPlaying) Destroy(_gridLinesParent);
-            else DestroyImmediate(_gridLinesParent);
-        }
-
+        yOffset = Mathf.Max(yOffset, 0.005f);
         _gridLinesParent = new GameObject("GridLines");
-        _gridLinesParent.transform.SetParent(transform);
-        _gridLinesParent.transform.position = _mapBounds.center + Vector3.up * yOffset;
-        _gridLinesParent.transform.rotation = _mapRotation;
-        _hLines.Clear();
-        _vLines.Clear();
+        // Mesh vertices use tabletop units. Preserve unit world scale on the scaled board.
+        _gridLinesParent.transform.SetParent(transform, worldPositionStays: true);
+        _gridMesh = new Mesh { name = "Tabletop grid" };
+        _gridMesh.MarkDynamic();
+        _gridLinesParent.AddComponent<MeshFilter>().sharedMesh = _gridMesh;
 
-        float halfW = gridWidth * cellSize / 2f;
-        float halfH = gridHeight * cellSize / 2f;
-
-        // Горизонтальные линии (вдоль X)
-        for (int z = 0; z <= gridHeight; z++)
-        {
-            float zPos = -halfH + z * cellSize;
-            var go = CreateGridLine(
-                new Vector3(-halfW, 0, zPos),
-                new Vector3(halfW, 0, zPos),
-                gridColor, lineWidth, $"H_{z}");
-            go.SetActive(false);
-            _hLines.Add(go);
-        }
-
-        // Вертикальные линии (вдоль Z)
-        for (int x = 0; x <= gridWidth; x++)
-        {
-            float xPos = -halfW + x * cellSize;
-            var go = CreateGridLine(
-                new Vector3(xPos, 0, -halfH),
-                new Vector3(xPos, 0, halfH),
-                gridColor, lineWidth, $"V_{x}");
-            go.SetActive(false);
-            _vLines.Add(go);
-        }
-
-        _gridCreated = true;
-        Debug.Log($"[Grid] Generated {_hLines.Count}H × {_vLines.Count}V lines for {gridWidth}×{gridHeight} grid");
+        var renderer = _gridLinesParent.AddComponent<MeshRenderer>();
+        var shader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
+        _gridMaterial = new Material(shader);
+        _gridMaterial.SetFloat("_Surface", 1f);
+        _gridMaterial.SetFloat("_Blend", 0f);
+        _gridMaterial.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        _gridMaterial.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+        _gridMaterial.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        _gridMaterial.SetInt("_ZWrite", 0);
+        _gridMaterial.SetInt("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
+        _gridMaterial.color = gridColor;
+        _gridMaterial.renderQueue = 3005; // Above the map and below the unexplored fog cover.
+        renderer.sharedMaterial = _gridMaterial;
+        renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        renderer.receiveShadows = false;
+        renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+        renderer.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
     }
 
-    GameObject CreateGridLine(Vector3 start, Vector3 end, Color color, float width, string name)
+    private void UpdateVisibleCells()
     {
-        GameObject go = new GameObject(name);
-        go.transform.SetParent(_gridLinesParent.transform, worldPositionStays: false);
-
-        LineRenderer lr = go.AddComponent<LineRenderer>();
-        Material mat = _gridMaterial;
-        if (mat == null) _gridMaterial = mat = new Material(Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color"));
-        mat.SetFloat("_Surface", 1f); // Transparent
-        mat.SetFloat("_Blend", 0f);   // Alpha blending
-        mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-        mat.SetInt("_SrcBlend", 5);   // SrcAlpha
-        mat.SetInt("_DstBlend", 10);  // OneMinusSrcAlpha
-        mat.SetInt("_ZWrite", 0);     // Off
-        mat.color = color;
-        mat.renderQueue = 3005; // After the map (3000), before the unexplored cover (3010).
-        lr.sharedMaterial = mat;
-        lr.startColor = color;
-        lr.endColor = color;
-        lr.startWidth = width;
-        lr.endWidth = width;
-        lr.useWorldSpace = false;
-        lr.positionCount = 2;
-        lr.SetPosition(0, start);
-        lr.SetPosition(1, end);
-        lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        lr.receiveShadows = false;
-        return go;
-    }
-
-    // ═══ Показ сетки только внутри изображения карты ═══
-
-    private float _lastLogTime;
-
-    void UpdateVisibleCells()
-    {
-        float mapMinX = _visibleMinX;
-        float mapMaxX = _visibleMaxX;
-        float mapMinZ = _visibleMinZ;
-        float mapMaxZ = _visibleMaxZ;
-
-        int horizontalCount = Mathf.RoundToInt((mapMaxZ - mapMinZ) / cellSize) + 1;
-        int verticalCount = Mathf.RoundToInt((mapMaxX - mapMinX) / cellSize) + 1;
-        while (_hLines.Count < horizontalCount) _hLines.Add(CreateGridLine(Vector3.zero, Vector3.zero, gridColor, lineWidth, "H_" + _hLines.Count));
-        while (_vLines.Count < verticalCount) _vLines.Add(CreateGridLine(Vector3.zero, Vector3.zero, gridColor, lineWidth, "V_" + _vLines.Count));
-        for (int z = 0; z < _hLines.Count; z++)
+        _gridVertices.Clear();
+        _gridIndices.Clear();
+        float halfWidth = lineWidth * 0.5f;
+        if (_visibleMaxX > _visibleMinX && _visibleMaxZ > _visibleMinZ)
         {
-            float zPos = mapMinZ + z * cellSize;
-            bool vis = mapMaxX > mapMinX && z < horizontalCount;
-            GameObject line = _hLines[z];
-            line.SetActive(vis);
-            if (vis)
+            int horizontalCount = Mathf.RoundToInt((_visibleMaxZ - _visibleMinZ) / cellSize) + 1;
+            int verticalCount = Mathf.RoundToInt((_visibleMaxX - _visibleMinX) / cellSize) + 1;
+            for (int z = 0; z < horizontalCount; z++)
             {
-                // Обрезаем линию по границам карты
-                var lr = line.GetComponent<LineRenderer>();
-                lr.SetPosition(0, new Vector3(mapMinX, 0, zPos));
-                lr.SetPosition(1, new Vector3(mapMaxX, 0, zPos));
+                float center = _visibleMinZ + z * cellSize;
+                AddGridQuad(_visibleMinX, center - halfWidth, _visibleMaxX, center + halfWidth);
+            }
+            for (int x = 0; x < verticalCount; x++)
+            {
+                float center = _visibleMinX + x * cellSize;
+                AddGridQuad(center - halfWidth, _visibleMinZ, center + halfWidth, _visibleMaxZ);
             }
         }
 
-        for (int x = 0; x < _vLines.Count; x++)
-        {
-            float xPos = mapMinX + x * cellSize;
-            bool vis = mapMaxZ > mapMinZ && x < verticalCount;
-            GameObject line = _vLines[x];
-            line.SetActive(vis);
-            if (vis)
-            {
-                var lr = line.GetComponent<LineRenderer>();
-                lr.SetPosition(0, new Vector3(xPos, 0, mapMinZ));
-                lr.SetPosition(1, new Vector3(xPos, 0, mapMaxZ));
-            }
-        }
+        _gridMesh.Clear();
+        _gridMesh.indexFormat = _gridVertices.Count > ushort.MaxValue
+            ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16;
+        _gridMesh.SetVertices(_gridVertices);
+        _gridMesh.SetTriangles(_gridIndices, 0);
+    }
 
-        // Лог раз в секунду при изменениях
-        if (Time.time - _lastLogTime > 1f)
-        {
-            _lastLogTime = Time.time;
-        }
+    private void AddGridQuad(float minX, float minZ, float maxX, float maxZ)
+    {
+        int first = _gridVertices.Count;
+        _gridVertices.Add(new Vector3(minX, 0, minZ));
+        _gridVertices.Add(new Vector3(minX, 0, maxZ));
+        _gridVertices.Add(new Vector3(maxX, 0, maxZ));
+        _gridVertices.Add(new Vector3(maxX, 0, minZ));
+        _gridIndices.Add(first);
+        _gridIndices.Add(first + 1);
+        _gridIndices.Add(first + 2);
+        _gridIndices.Add(first);
+        _gridIndices.Add(first + 2);
+        _gridIndices.Add(first + 3);
     }
 
     // ═══ Стены (невидимые коллайдеры по границам карты) ═══
@@ -391,6 +336,10 @@ public class GridManager : MonoBehaviour
     }
     private void OnDestroy()
     {
+        if (_gridMesh != null)
+        {
+            if (Application.isPlaying) Destroy(_gridMesh); else DestroyImmediate(_gridMesh);
+        }
         if (_gridMaterial != null)
         {
             if (Application.isPlaying) Destroy(_gridMaterial); else DestroyImmediate(_gridMaterial);

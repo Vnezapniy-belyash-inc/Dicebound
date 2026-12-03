@@ -33,6 +33,11 @@ public sealed class FogManager : MonoBehaviour
     private Texture2D _mask;
     private GameObject _cover;
     private Material _coverMaterial;
+    private MapController _appliedMap;
+    private Texture2D _appliedMask;
+    private Vector3 _appliedOrigin, _appliedSize;
+    private Quaternion _appliedRotation;
+    private bool _appliedDisplay, _mapFogApplied;
     private float _nextRequest, _nextAutosave;
     private bool _manualStroke;
     private Vector2Int _lastManual = new(-1, -1);
@@ -414,23 +419,51 @@ public sealed class FogManager : MonoBehaviour
                 ApplyManualOverrides(_previewVisible, _manualVisible, _manualHidden, Paused);
                 _previewDirty = false; _textureDirty = true;
                 InitiativeTracker.Instance?.RefreshDisplayedView();
+                // Preview can change after some token LateUpdate calls in this frame.
+                foreach (var token in FindObjectsByType<TokenController>(FindObjectsInactive.Exclude))
+                    if (token.IsSpawned) token.RefreshFogAppearance();
             }
         }
         if (_textureDirty && _width > 0)
         {
-            int w = _width * 4, h = _height * 4;
+            int w = _width * FogVisibility.SamplesPerCell, h = _height * FogVisibility.SamplesPerCell;
             if (_mask == null || _mask.width != w || _mask.height != h)
             {
                 if (_mask != null) Destroy(_mask);
                 _mask = new Texture2D(w, h, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
             }
-            var colors = new Color32[_visible.Length];
+            var colors = _mask.GetRawTextureData<Color32>();
             bool[] current = Preview && (PreviewSourceId != null || PreviewTestSource) && _previewVisible != null ? _previewVisible : _visible;
             for (int i = 0; i < colors.Length; i++) colors[i] = new Color32(i < current.Length && current[i] ? (byte)255 : (byte)0, _explored[i] ? (byte)255 : (byte)0, 0, 255);
-            _mask.SetPixels32(colors); _mask.Apply(false); _textureDirty = false;
+            _mask.Apply(false); _textureDirty = false;
         }
         Texture2D displayMask = _width == _grid.Width && _height == _grid.Height ? _mask : null;
-        bool appliedToMap = MapController.Instance?.ApplyFog(displayMask, display, _grid) == true;
+        ApplyFogVisuals(displayMask, display);
+        if (_pendingRevisionAck > 0 && _mapFogApplied && displayMask != null && !_textureDirty
+            && _network != null && _network.IsListening && !_network.IsServer)
+        {
+            using var ack = new FastBufferWriter(sizeof(int), Allocator.Temp);
+            ack.WriteValueSafe(_pendingRevisionAck);
+            _network.CustomMessagingManager.SendNamedMessage(AckMessage, NetworkManager.ServerClientId, ack);
+            _pendingRevisionAck = -1;
+        }
+    }
+
+    private void ApplyFogVisuals(Texture2D mask, bool display)
+    {
+        var map = MapController.Instance;
+        var origin = _grid.GridOrigin;
+        var rotation = _grid.GridRotation;
+        var size = new Vector3(_grid.Width * _grid.CellSize, _grid.Height * _grid.CellSize, 1);
+        bool visualChanged = _cover == null || !ReferenceEquals(_appliedMask, mask) || _appliedDisplay != display
+            || !_appliedOrigin.Equals(origin) || !_appliedRotation.Equals(rotation) || !_appliedSize.Equals(size);
+        if (visualChanged || !ReferenceEquals(_appliedMap, map) || (map != null && !_mapFogApplied))
+        {
+            _mapFogApplied = map != null && map.ApplyFog(mask, display, _grid);
+            _appliedMap = map;
+        }
+        if (!visualChanged) return;
+
         if (_cover == null)
         {
             _cover = GameObject.CreatePrimitive(PrimitiveType.Quad); _cover.name = "Unexplored map cover"; _cover.transform.SetParent(transform, false);
@@ -440,18 +473,11 @@ public sealed class FogManager : MonoBehaviour
             _cover.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         }
         _cover.SetActive(display);
-        _cover.transform.SetPositionAndRotation(_grid.GridOrigin + Vector3.up * 0.07f, _grid.GridRotation * Quaternion.Euler(90, 0, 0));
-        _cover.transform.localScale = new Vector3(_grid.Width * _grid.CellSize, _grid.Height * _grid.CellSize, 1);
-        _coverMaterial.SetTexture("_FogMask", displayMask);
-        foreach (var token in FindObjectsByType<TokenController>(FindObjectsInactive.Exclude)) if (token.IsSpawned) token.RefreshFogAppearance();
-        if (_pendingRevisionAck > 0 && appliedToMap && displayMask != null && !_textureDirty
-            && _network != null && _network.IsListening && !_network.IsServer)
-        {
-            using var ack = new FastBufferWriter(sizeof(int), Allocator.Temp);
-            ack.WriteValueSafe(_pendingRevisionAck);
-            _network.CustomMessagingManager.SendNamedMessage(AckMessage, NetworkManager.ServerClientId, ack);
-            _pendingRevisionAck = -1;
-        }
+        _cover.transform.SetPositionAndRotation(origin + Vector3.up * 0.07f, rotation * Quaternion.Euler(90, 0, 0));
+        _cover.transform.localScale = size;
+        _coverMaterial.SetTexture("_FogMask", mask);
+        _appliedMask = mask; _appliedDisplay = display;
+        _appliedOrigin = origin; _appliedRotation = rotation; _appliedSize = size;
     }
     public void ApplyMarkupFog(Material material, bool playerView)
     {

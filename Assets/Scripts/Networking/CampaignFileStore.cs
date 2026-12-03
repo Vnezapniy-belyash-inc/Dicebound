@@ -28,6 +28,7 @@ public static class CampaignFileStore
             if (mapBytes > MapSync.MaxMapBytes)
                 throw new FormatException("Размер карты сцены превышает 16 МБ.");
             aggregateBytes += mapBytes;
+            aggregateBytes += entry.scene.props?.Validate() ?? 0;
             foreach (var token in entry.scene.tokens)
             {
                 long portraitBytes = DecodeBase64Size(token.portrait);

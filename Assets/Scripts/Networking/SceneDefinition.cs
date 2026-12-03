@@ -58,6 +58,7 @@ using UnityEngine;
     public Vector3 gridPosition, gridRotation, mapPosition, mapRotation;
     public float mapScale = 1;
     public string mapImage;
+    public SceneProps props = new();
     public SceneGeometry geometry = new();
     public SceneToken[] tokens = Array.Empty<SceneToken>();
     public SceneMasterData masterData = new();
@@ -323,6 +324,7 @@ public static class SceneValidation
     {
         Require(scene != null && scene.version == SceneSaveMigration.CurrentSceneVersion,
             "Неподдерживаемая версия сцены.");
+        (scene.props ??= new SceneProps()).Validate();
         if (scene.transitions == null) scene.transitions = Array.Empty<SceneTransition>();
         Require(scene.transitions.Length <= 256, "В сцене слишком много переходов.");
         var transitionIds = new HashSet<string>();

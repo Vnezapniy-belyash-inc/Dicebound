@@ -41,6 +41,7 @@ public partial class DiceUI : MonoBehaviour
         if (GetComponent<EffectPaintTool>() == null)
             gameObject.AddComponent<EffectPaintTool>();
         if (GetComponent<SceneEditor>() == null) gameObject.AddComponent<SceneEditor>();
+        if (GetComponent<ScenePropEditor>() == null) gameObject.AddComponent<ScenePropEditor>();
         if (GetComponent<FogManager>() == null) gameObject.AddComponent<FogManager>();
         BuildUI();
         PlayerColors.Changed += OnPlayerColorsChanged;
@@ -167,6 +168,7 @@ public partial class DiceUI : MonoBehaviour
     void SelectDefaultTool()
     {
         _nativeTool=0;SceneEditor.Instance?.Deactivate();FogManager.Instance?.StopManual();
+        ScenePropEditor.Instance?.Close();
         MeasurementTool.Instance?.Deactivate();EffectPaintTool.Instance?.Deactivate();
     }
 

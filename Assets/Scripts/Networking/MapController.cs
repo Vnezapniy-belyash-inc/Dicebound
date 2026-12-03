@@ -96,6 +96,8 @@ public class MapController : NetworkBehaviour
             _originalPlaneScale = mapPlane.transform.localScale;
 
             var renderer = mapPlane.GetComponent<MeshRenderer>();
+            // FogMap is transparent, so the background must sort before the map objects.
+            if (renderer != null) renderer.sortingOrder = short.MinValue;
             EnsureUnlitMapMaterial(renderer);
             if (_mapMaterial != null)
                 _mapMaterial.color = new Color(1, 1, 1, 0);

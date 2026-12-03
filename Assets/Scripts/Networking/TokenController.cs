@@ -130,7 +130,9 @@ public partial class TokenController : NetworkDraggable
         _ringMaterial = new Material(source);
         _metalRingMaterial = source;
         _decorativeRing.GetComponent<MeshFilter>().sharedMesh = _ringMesh;
-        _decorativeRing.GetComponent<MeshRenderer>().sharedMaterial = _ringMaterial;
+        var renderer = _decorativeRing.GetComponent<MeshRenderer>();
+        renderer.sharedMaterial = _ringMaterial;
+        renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         _decorativeRing.SetActive(false);
     }
     private void UpdateDecorativeRing(int tier, Texture2D artwork)
@@ -462,20 +464,24 @@ public partial class TokenController : NetworkDraggable
         FogManager.Instance?.MarkDirty();
     }
 
-    private void ApplyAppearance()
+    private void ApplyAppearance() => ApplyAppearance(IsVisibleToLocalPlayer);
+
+    internal void RefreshFogAppearance() => RefreshFogAppearance(IsVisibleToLocalPlayer);
+
+    private void RefreshFogAppearance(bool visible)
     {
-        if (!IsVisibleToLocalPlayer)
+        if (_lastFogVisible != visible) ApplyAppearance(visible);
+    }
+
+    private void ApplyAppearance(bool visible)
+    {
+        if (!visible)
         {
             CloseMenu();
             GetComponent<NetworkDragPreview>()?.Stop();
         }
-        _lastFogVisible = IsVisibleToLocalPlayer;
-        _appearance?.ApplyWithFog(IsHidden, IsHost, IsVisibleToLocalPlayer);
-    }
-
-    public void RefreshFogAppearance()
-    {
-        if (_lastFogVisible != IsVisibleToLocalPlayer) ApplyAppearance();
+        _lastFogVisible = visible;
+        _appearance?.ApplyWithFog(IsHidden, IsHost, visible);
     }
 
     public static TokenController FindSceneToken(string id)

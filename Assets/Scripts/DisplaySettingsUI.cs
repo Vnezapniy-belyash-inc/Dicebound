@@ -18,6 +18,12 @@ public sealed partial class DisplaySettingsUI : MonoBehaviour
     private bool _pending;
     private int _section;
     private Vector2 _scroll;
+#if UNITY_STANDALONE
+    private const string LimitFpsKey = "Display.LimitFps", MaxFpsKey = "Display.MaxFps";
+    private const int MinFps = 30, MaxFps = 300;
+    private bool _limitFps;
+    private int _maxFps;
+#endif
 #if !UNITY_EDITOR && !UNITY_WEBGL
     private float _nextWindowCheck;
 #endif
@@ -50,6 +56,11 @@ public sealed partial class DisplaySettingsUI : MonoBehaviour
     private void Awake()
     {
         Instance = this;
+#if UNITY_STANDALONE
+        _limitFps = PlayerPrefs.GetInt(LimitFpsKey, 1) != 0;
+        _maxFps = Mathf.Clamp(PlayerPrefs.GetInt(MaxFpsKey, 60), MinFps, MaxFps);
+        ApplyFrameRate();
+#endif
         _uiScale = gameObject.AddComponent<LocalUiScale>();
         _inputBlocker = new GameObject("SettingsInputBlocker", typeof(RectTransform), typeof(Canvas), typeof(GraphicRaycaster));
         _inputBlocker.transform.SetParent(transform, false);
@@ -126,7 +137,18 @@ public sealed partial class DisplaySettingsUI : MonoBehaviour
             MeasurementTool.Instance?.Deactivate(); EffectPaintTool.Instance?.Deactivate();
         }
         _inputBlocker.SetActive(open);
+#if UNITY_STANDALONE
+        if (!open) PlayerPrefs.Save();
+#endif
     }
+
+#if UNITY_STANDALONE
+    private void ApplyFrameRate()
+    {
+        QualitySettings.vSyncCount = 0;
+        Application.targetFrameRate = _limitFps ? _maxFps : -1;
+    }
+#endif
 
     private void Apply()
     {

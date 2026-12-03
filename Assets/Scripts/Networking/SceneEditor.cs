@@ -11,7 +11,7 @@ public sealed partial class SceneEditor : MonoBehaviour
 {
     public enum Tool { None, Wall, EraseEdge, Door, ToggleDoor, Square, Column, EraseObstacle }
     public static SceneEditor Instance { get; private set; }
-    public static bool IsEditing => Instance != null && Instance.ActiveTool != Tool.None;
+    public static bool IsEditing => Instance != null && Instance.ActiveTool != Tool.None || ScenePropEditor.IsEditing;
     public Tool ActiveTool { get; private set; }
     public bool ShowMarkup { get; private set; } = true;
     public bool PlayerShowMarkup { get; private set; } = true;
@@ -203,6 +203,7 @@ public sealed partial class SceneEditor : MonoBehaviour
     public void Activate(Tool tool)
     {
         if (NetworkManager.Singleton?.IsHost != true) return;
+        ScenePropEditor.Instance?.Close();
         FogManager.Instance?.StopManual();
         FinishStroke(); MeasurementTool.Instance?.Deactivate(); EffectPaintTool.Instance?.Deactivate();
         ActiveTool = tool; ShowMarkup = true;
@@ -228,7 +229,8 @@ public sealed partial class SceneEditor : MonoBehaviour
     }
     private System.Collections.IEnumerator WaitForMapTransfer(int generation)
     {
-        float deadline = Time.unscaledTime + (MapSync.Instance?.TransferWaitSeconds ?? 40);
+        float deadline = Time.unscaledTime + Mathf.Max(MapSync.Instance?.TransferWaitSeconds ?? 40,
+            ScenePropEditor.Instance?.TransferWaitSeconds ?? 0);
         while (generation == _loadGeneration && IsMaster && Time.unscaledTime < deadline
             && (MapSync.Instance == null || !MapSync.Instance.AllClientsHaveCurrentMap
                 || LateJoinSync.Instance == null || !LateJoinSync.Instance.AllSceneWorldClientsReady

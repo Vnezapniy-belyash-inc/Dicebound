@@ -54,6 +54,16 @@ try {
         throw 'Velopack did not produce an update feed.'
     }
 
+    $setupName = 'Dicebound-win-Setup.exe'
+    $rawSetup = Join-Path $release $setupName
+    $installer = Join-Path $PSScriptRoot 'Tools/DesktopInstaller/DiceboundSetup.csproj'
+    $installerOutput = Join-Path $target 'Installer'
+    dotnet publish $installer -c Release -r win-x64 --self-contained -o $installerOutput "-p:VelopackSetupPath=$rawSetup"
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $installerOutput $setupName))) {
+        throw 'Unable to build the Dicebound installer with folder selection.'
+    }
+    Copy-Item -LiteralPath (Join-Path $installerOutput $setupName) -Destination $rawSetup -Force
+
     Get-ChildItem -LiteralPath $release -File | Select-Object -ExpandProperty FullName
 }
 finally {

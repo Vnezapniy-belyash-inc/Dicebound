@@ -31,6 +31,8 @@ public partial class DiceUI
     private string _nativeReferenceKey;
     public bool AtlasInterfaceActive => _nativeRoot != null;
     public float AtlasLeft => _nativeHost ? 120 : _nativeMenuOpen ? 256 : 0;
+    internal float MapOverlayTopPixels => _nativeToolbar != null && _nativeToolbar.gameObject.activeInHierarchy
+        ? -_nativeDrawer.anchoredPosition.y * _canvas.scaleFactor : SessionHeaderPixelHeight + 10;
 
     private void BuildAtlasNativeUi()
     {
@@ -160,6 +162,12 @@ public partial class DiceUI
         NativeRebuildContext();
     }
 
+    private void NativeOpenMapObjects()
+    {
+        NativeSelectTool(0);
+        ScenePropEditor.Instance?.Open();
+    }
+
     private void NativeRebuildContext()
     {
         for(int i=0;i<_nativeToolRow.childCount;i++)AtlasUi.ToolState(_nativeToolRow.GetChild(i).GetComponent<Button>(),i==_nativeTool);
@@ -188,6 +196,7 @@ public partial class DiceUI
             Action("Препятствие",()=>SceneEditor.Instance?.Activate(SceneEditor.Tool.Square));
             Action("Колонна",()=>SceneEditor.Instance?.Activate(SceneEditor.Tool.Column));
             Action("Стереть",()=>SceneEditor.Instance?.Activate(SceneEditor.Tool.EraseEdge));
+            Action("Объекты карты", NativeOpenMapObjects);
             Action("Отменить",()=>SceneEditor.Instance?.Undo());Action("Завершить",()=>NativeSelectTool(0));
         }
         if(tool==6){
@@ -196,6 +205,7 @@ public partial class DiceUI
         }
         if(tool==7){
             Action("Загрузить карту",OpenTexturePicker);Action("Каталог карт",()=>DmPanelUI.Instance?.OpenAtlasPage(0));
+            Action("Объекты карты", NativeOpenMapObjects);
             _scaleInput=AtlasUi.Input(row,MapController.Instance!=null?MapController.Instance.CurrentScale.ToString("0.00"):"1.00","Масштаб",height:36);_scaleInput.onEndEdit.AddListener(value=>{if(float.TryParse(value.Replace(',','.'),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var scale))MapController.Instance?.SetScale(scale);});
             Action("Поворот 90°",()=>MapController.Instance?.Rotate90());Action("Сбросить",()=>MapController.Instance?.ResetMapPosition());
             Action("Скрыть от игроков",()=>HostSceneCurtain.Instance?.ToggleCurtainOnHost());Action("Завершить",()=>NativeSelectTool(0));

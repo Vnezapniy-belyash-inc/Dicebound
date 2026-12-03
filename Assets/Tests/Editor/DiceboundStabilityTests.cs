@@ -178,12 +178,14 @@ public class DiceboundStabilityTests
         }
     }
 
-    [Test]
-    public void GridCoversMovedLargeMapWithThreeCellMarginAndStableDrawOrder()
+    [TestCase(1f)]
+    [TestCase(50f)]
+    public void GridCoversMovedLargeMapWithThreeCellMarginAndStableDrawOrder(float boardScale)
     {
         var root = new GameObject("Grid coverage test");
         try
         {
+            root.transform.localScale = new Vector3(boardScale, 1f, boardScale);
             var grid = root.AddComponent(RuntimeType("GridManager"));
             grid.GetType().GetField("createWalls").SetValue(grid, false);
             grid.GetType().GetMethod("SetBounds", new[] { typeof(Bounds), typeof(Quaternion) }).Invoke(grid,
@@ -194,18 +196,34 @@ public class DiceboundStabilityTests
                 grid.GetType().GetMethod("SetVisualBounds").Invoke(grid, new object[] { map });
                 float minX = Mathf.Floor(map.min.x) - 3, maxX = Mathf.Ceil(map.max.x) + 3;
                 float minZ = Mathf.Floor(map.min.z) - 3, maxZ = Mathf.Ceil(map.max.z) + 3;
-                int horizontal = 0, vertical = 0;
-                foreach (var line in root.GetComponentsInChildren<LineRenderer>())
+                var renderers = root.GetComponentsInChildren<MeshRenderer>();
+                Assert.That(renderers, Has.Length.EqualTo(1));
+                Assert.That(renderers[0].sharedMaterial.renderQueue, Is.EqualTo(3005));
+                var mesh = renderers[0].GetComponent<MeshFilter>().sharedMesh;
+                var vertices = mesh.vertices;
+                int horizontal = (int)(maxZ - minZ) + 1;
+                int vertical = (int)(maxX - minX) + 1;
+                Assert.That(vertices, Has.Length.EqualTo((horizontal + vertical) * 4));
+                Assert.That(mesh.GetIndexCount(0), Is.EqualTo((horizontal + vertical) * 6));
+                for (int i = 0; i < horizontal + vertical; i++)
                 {
-                    var a = line.transform.TransformPoint(line.GetPosition(0)); var b = line.transform.TransformPoint(line.GetPosition(1));
-                    Assert.That(line.sharedMaterial.renderQueue, Is.EqualTo(3005));
-                    if (Mathf.Abs(a.z - b.z) < 0.001f)
-                    { horizontal++; Assert.That(a.x, Is.EqualTo(minX)); Assert.That(b.x, Is.EqualTo(maxX)); }
+                    var a = renderers[0].transform.TransformPoint(vertices[i * 4]);
+                    var c = renderers[0].transform.TransformPoint(vertices[i * 4 + 2]);
+                    if (i < horizontal)
+                    {
+                        Assert.That(a.x, Is.EqualTo(minX).Within(0.001f));
+                        Assert.That(c.x, Is.EqualTo(maxX).Within(0.001f));
+                        Assert.That((a.z + c.z) * 0.5f, Is.EqualTo(minZ + i).Within(0.001f));
+                        Assert.That(c.z - a.z, Is.EqualTo(0.04f).Within(0.001f));
+                    }
                     else
-                    { vertical++; Assert.That(a.z, Is.EqualTo(minZ)); Assert.That(b.z, Is.EqualTo(maxZ)); }
+                    {
+                        Assert.That(a.z, Is.EqualTo(minZ).Within(0.001f));
+                        Assert.That(c.z, Is.EqualTo(maxZ).Within(0.001f));
+                        Assert.That((a.x + c.x) * 0.5f, Is.EqualTo(minX + i - horizontal).Within(0.001f));
+                        Assert.That(c.x - a.x, Is.EqualTo(0.04f).Within(0.001f));
+                    }
                 }
-                Assert.That(horizontal, Is.EqualTo((int)(maxZ - minZ) + 1));
-                Assert.That(vertical, Is.EqualTo((int)(maxX - minX) + 1));
             }
             Check(new Bounds(new Vector3(80, 0, -20), new Vector3(120, 0.1f, 80)));
             Check(new Bounds(new Vector3(-42.4f, 0, 14.6f), new Vector3(13.2f, 0.1f, 9.1f)));

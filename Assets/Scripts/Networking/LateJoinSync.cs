@@ -49,7 +49,8 @@ public class LateJoinSync : MonoBehaviour
         byte stages = 0;
         if (MapSync.Instance?.HasClientCurrentMap(client) == true) stages |= 1;
         if (HasClientCurrentWorld(client)) stages |= 2;
-        if (SceneEditor.Instance?.HasClientCurrentRevision(client) == true) stages |= 4;
+        if (SceneEditor.Instance?.HasClientCurrentRevision(client) == true
+            && ScenePropEditor.Instance?.HasClientCurrentState(client) != false) stages |= 4;
         if (FogManager.Instance?.HasClientCurrentRevision(client) == true) stages |= 8;
         if (TokenImageSync.HasClientCurrentPortraits(client) && HasClientCurrentWorld(client)) stages |= 16;
         if (InitiativeTracker.Instance == null || InitiativeTracker.Instance.HasClientCurrentState(client)) stages |= 32;
@@ -76,6 +77,7 @@ public class LateJoinSync : MonoBehaviour
         && !_syncRoutines.ContainsKey(client) && HasClientCurrentWorld(client)
         && MapSync.Instance != null && MapSync.Instance.HasClientCurrentMap(client)
         && SceneEditor.Instance != null && SceneEditor.Instance.HasClientCurrentRevision(client)
+        && ScenePropEditor.Instance?.HasClientCurrentState(client) != false
         && FogManager.Instance != null && FogManager.Instance.HasClientCurrentRevision(client)
         && TokenImageSync.HasClientCurrentPortraits(client)
         && (InitiativeTracker.Instance == null || InitiativeTracker.Instance.HasClientCurrentState(client));
@@ -223,6 +225,7 @@ public class LateJoinSync : MonoBehaviour
             {
                 _nextStateRetry[client] = Time.unscaledTime + 2f;
                 if (SceneEditor.Instance?.HasClientCurrentRevision(client) != true) SceneEditor.Instance?.ResendStateToClient(client);
+                ScenePropEditor.Instance?.SendToClient(client);
                 if (FogManager.Instance?.HasClientCurrentRevision(client) != true) FogManager.Instance?.ResendStateToClient(client);
                 if (InitiativeTracker.Instance?.HasClientCurrentState(client) != true) InitiativeTracker.Instance?.ResendStateToClient(client);
                 if (!_syncRoutines.ContainsKey(client))

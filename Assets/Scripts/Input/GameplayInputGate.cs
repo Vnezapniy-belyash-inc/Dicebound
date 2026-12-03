@@ -68,5 +68,5 @@ public static class GameplayInputGate
     /// Blocked while typing or when the cursor is over UI.
     /// </summary>
     public static bool AllowsWorldPointerInput =>
-        LastToolExitFrame != Time.frameCount && !IsModalOpen && !TokenController.IsMenuOpen && !IsTextInputFocused && !IsPointerOverUI && !IsHostCurtainBlocking;
+        !MobileWebInput.IsCameraGesture && LastToolExitFrame != Time.frameCount && !IsModalOpen && !TokenController.IsMenuOpen && !IsTextInputFocused && !IsPointerOverUI && !IsHostCurtainBlocking;
 }

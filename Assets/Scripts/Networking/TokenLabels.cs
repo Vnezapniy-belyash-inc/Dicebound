@@ -16,7 +16,9 @@ public partial class TokenController
 
     private void LateUpdate()
     {
-        if (!IsSpawned || !GameplayInputGate.AllowsImGuiOverlays || !IsVisibleToLocalPlayer
+        bool visible = IsSpawned && IsVisibleToLocalPlayer;
+        if (IsSpawned) RefreshFogAppearance(visible);
+        if (!visible || !GameplayInputGate.AllowsImGuiOverlays
             || !TryGetTokenLabelRect(out Rect label))
         {
             HideTokenLabel();

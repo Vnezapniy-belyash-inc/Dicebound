@@ -8,7 +8,7 @@ public sealed class ActiveToolUI : MonoBehaviour
     private static float Left => (DiceUI.Instance?.ToolsPanelPixelWidth ?? 0) + 24;
     private static float Available => Screen.width - Left - 24 - (DmPanelUI.Instance?.PanelPixelWidth ?? 0);
     private static bool Visible => Available >= 330 && NetworkManager.Singleton?.IsHost == true &&
-        (SceneEditor.IsEditing || FogManager.IsManualEditing || FogManager.Instance?.Preview == true);
+        !ScenePropEditor.IsEditing && (SceneEditor.IsEditing || FogManager.IsManualEditing || FogManager.Instance?.Preview == true);
     private static float Scale => Mathf.Min(LocalUiScale.Value, Available / 620f);
     private static float Top => Mathf.Max(54, (DiceUI.Instance?.SessionHeaderPixelHeight ?? 0) + 6);
     public static bool IsPointerOverPanel => Visible && Mouse.current != null

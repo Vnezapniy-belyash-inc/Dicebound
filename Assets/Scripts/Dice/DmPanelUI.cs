@@ -630,6 +630,7 @@ public partial class DmPanelUI : MonoBehaviour
         _sceneNotice = Label(parent, "", 12, VttUiSkin.Text, TextAnchor.UpperLeft,
             new Vector2(0, 1), new Vector2(0, 1), new Vector2(350, 42), new Vector2(0, -486));
         Button(parent, "Переходы…", 130, 28, 220, -4, ToggleTransitionsPanel, VttUiSkin.Button);
+        Button(parent, "Объекты карты", 350, 32, 0, -532, () => ScenePropEditor.Instance?.Open(), VttUiSkin.Button);
         _transitionPanel = Box(parent, "SceneTransitions", VttUiSkin.Panel, 10);
         Place(_transitionPanel, new Vector2(0, 1), new Vector2(0, 1),
             new Vector2(350, 488), new Vector2(0, -24));

@@ -9,6 +9,7 @@ public partial class DmPanelUI
     public void OpenAtlasPage(int page)
     {
         if(!IsLocalHost||_panel==null)return;
+        ScenePropEditor.Instance?.Close();
         DiceUI.Instance?.AtlasCloseContext();CharacterSheetUI.Instance?.SetSheetVisible(false);_panel.SetActive(true);ShowPage(Mathf.Clamp(page,0,8));
     }
     private void BuildAtlasWorkspace()

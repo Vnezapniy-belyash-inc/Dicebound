@@ -126,6 +126,32 @@ public partial class LobbyUI
         AtlasUi.Place(player, rightX + (rightW - cardW) * .5f, cardsTop, cardW, ch);
         var settings = _lobbyNavigation[3];
         AtlasUi.Place((RectTransform)settings.transform, w - 225, h - 65, 185, 42);
+        if (Application.isMobilePlatform || w < 900)
+        {
+            // Compact join form keeps fields usable in portrait and short landscape viewports.
+            art.gameObject.SetActive(false);
+            brand.gameObject.SetActive(false);
+            heading.gameObject.SetActive(false);
+            float width = Mathf.Min(460, w - 32);
+            float x = (w - width) * .5f;
+            float formTop = Mathf.Max(12, (h - 350) * .5f);
+            AtlasUi.Place((RectTransform)_lobbyCard.Find("NameLabel"), x, formTop, width, 28);
+            AtlasUi.Place((RectTransform)nicknameInput.transform, x, formTop + 30, width, 44);
+            AtlasUi.Place(player, x, formTop + 82, width, 172);
+            player.GetChild(0).gameObject.SetActive(false);
+            AtlasUi.Place(codeLabel.rectTransform, 14, 8, width - 28, 28);
+            AtlasUi.Place((RectTransform)joinCodeInput.transform, 14, 40, width - 28, 44);
+            AtlasUi.Place((RectTransform)joinButton.transform, 14, 96, width - 28, 48);
+            AtlasUi.Place(statusText.rectTransform, x, formTop + 260, width, 44);
+            AtlasUi.Place((RectTransform)settings.transform, x + width - 185, formTop + 308, 185, 44);
+        }
+        else
+        {
+            art.gameObject.SetActive(true);
+            brand.gameObject.SetActive(true);
+            heading.gameObject.SetActive(true);
+            player.GetChild(0).gameObject.SetActive(true);
+        }
 #else
         var settings=_lobbyNavigation[5];AtlasUi.Place((RectTransform)settings.transform,w-430,h-65,185,42);AtlasUi.Place((RectTransform)exitButton.transform,w-225,h-65,185,42);
 #endif

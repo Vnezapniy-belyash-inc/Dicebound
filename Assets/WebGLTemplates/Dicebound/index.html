@@ -2,13 +2,19 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{{{ PRODUCT_NAME }}}</title>
   <style>
     html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
     #unity-container { position: fixed; inset: 0; background: #18352b; color: #f7f2e3; font: 14px system-ui, sans-serif; }
     #unity-canvas { display: block; width: 100%; height: 100%; }
     #unity-canvas:focus { outline: none; }
+    #unity-canvas { touch-action: none; }
+    #unity-container { height: 100dvh; box-sizing: border-box; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+    #unity-mobile-tools { position: absolute; bottom: max(8px, env(safe-area-inset-bottom)); left: max(8px, env(safe-area-inset-left)); display: flex; gap: 6px; }
+    #unity-mobile-tools[hidden] { display: none; }
+    #unity-mobile-tools button { min-height: 44px; padding: 8px 12px; border: 1px solid #f7f2e34d; border-radius: 8px; background: #18352b; color: #fff; }
+    @media (pointer: coarse) { #unity-fullscreen-button { width: 44px; height: 44px; opacity: .9; } }
     #unity-loading-bar {
       position: absolute; inset: 0; display: grid; place-content: center; text-align: center;
       background: #18352b; pointer-events: none;
@@ -37,6 +43,10 @@
       <progress max="1" value="0" aria-label="Загрузка Dicebound"></progress>
     </div>
     <div id="unity-warning" aria-live="polite"></div>
+    <div id="unity-mobile-tools" hidden>
+      <button id="unity-landscape-button" type="button">Горизонтально</button>
+      <button id="unity-orientation-auto" type="button">Автоповорот</button>
+    </div>
     <button id="unity-fullscreen-button" type="button" hidden>
       <span aria-hidden="true">⛶</span>
     </button>
@@ -48,6 +58,22 @@
     const progress = loading.querySelector("progress");
     const warnings = document.querySelector("#unity-warning");
     const fullscreen = document.querySelector("#unity-fullscreen-button");
+    const mobileTools = document.querySelector("#unity-mobile-tools");
+    mobileTools.hidden = !navigator.maxTouchPoints;
+    canvas.addEventListener("contextmenu", event => event.preventDefault());
+    document.querySelector("#unity-landscape-button").addEventListener("click", async () => {
+      try {
+        if (document.fullscreenEnabled && !document.fullscreenElement) await container.requestFullscreen();
+        if (!screen.orientation?.lock) throw new Error("Orientation lock unavailable");
+        await screen.orientation.lock("landscape");
+      } catch {
+        showBanner("Поверните устройство горизонтально. Если экран не поворачивается, отключите блокировку поворота в настройках телефона.", "warning");
+      }
+    });
+    document.querySelector("#unity-orientation-auto").addEventListener("click", () => {
+      screen.orientation?.unlock?.();
+      showBanner("Автоповорот включён. Поверните устройство в удобное положение. При необходимости отключите системную блокировку поворота.", "warning");
+    });
 
     function showBanner(message, type) {
       const notice = document.createElement("p");
@@ -88,6 +114,7 @@
       companyName: {{{ JSON.stringify(COMPANY_NAME) }}},
       productName: {{{ JSON.stringify(PRODUCT_NAME) }}},
       productVersion: {{{ JSON.stringify(PRODUCT_VERSION) }}},
+      devicePixelRatio: navigator.maxTouchPoints ? Math.min(window.devicePixelRatio || 1, 1.5) : window.devicePixelRatio,
       showBanner,
     };
 

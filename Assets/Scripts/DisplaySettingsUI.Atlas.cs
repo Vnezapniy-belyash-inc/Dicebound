@@ -95,6 +95,9 @@ public partial class DisplaySettingsUI
         SettingsButton(apply, "Применить экран…", Apply, 176, true);
 
         AtlasUi.Divider(_atlasSettingsBody, "DisplayDivider");
+#if UNITY_STANDALONE
+        DrawFrameRateSettings();
+#endif
         var scale = CompactSettingsRow("Scale");
         AtlasUi.Text(scale, "Масштаб UI", 16, height: 38);
         SettingsSpacer(scale);
@@ -102,6 +105,70 @@ public partial class DisplaySettingsUI
         SettingsButton(scale, "100%", () => _uiScale.SetScale(1), 64);
         SettingsButton(scale, "+", () => _uiScale.SetScale(LocalUiScale.Value + .1f), 36);
     }
+
+#if UNITY_STANDALONE
+    private void DrawFrameRateSettings()
+    {
+        var toggleRow = CompactSettingsRow("FrameRateLimit", 32);
+        var control = AtlasUi.Panel(toggleRow, "LimitFps", Color.clear, true);
+        AtlasUi.Width(control, 210);
+        var box = AtlasUi.Panel(control, "Checkbox", AtlasUi.Raised, true);
+        var boxImage = box.GetComponent<Image>();
+        VttUiSkin.Surface(boxImage, AtlasUi.Raised, 3);
+        AtlasUi.Place(box, 1, 6, 20, 20);
+        var mark = AtlasUi.Text(box, "✓", 16, AtlasUi.Ink);
+        mark.alignment = TextAnchor.MiddleCenter;
+        AtlasUi.Fill(mark.rectTransform);
+        var caption = AtlasUi.Text(control, "Ограничивать FPS", 16);
+        AtlasUi.Fill(caption.rectTransform, left: 28);
+        var toggle = control.gameObject.AddComponent<Toggle>();
+        toggle.targetGraphic = boxImage;
+        toggle.graphic = mark;
+        toggle.SetIsOnWithoutNotify(_limitFps);
+
+        var row = CompactSettingsRow("MaxFps", 34);
+        AtlasUi.Width(AtlasUi.Text(row, "Максимальный FPS", 16, height: 34), 154);
+        var sliderNode = AtlasUi.Panel(row, "FpsSlider", Color.clear, true);
+        sliderNode.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1;
+        var track = AtlasUi.Panel(sliderNode, "Track", AtlasUi.Raised, true);
+        AtlasUi.Fill(track, 9, 13, 9, 13);
+        var handleArea = AtlasUi.Node(sliderNode, "HandleArea");
+        AtlasUi.Fill(handleArea, 9, 0, 9, 0);
+        var handle = AtlasUi.Panel(handleArea, "Handle", AtlasUi.Ink, true);
+        handle.anchorMin = Vector2.zero;
+        handle.anchorMax = Vector2.one;
+        handle.sizeDelta = new Vector2(18, -12);
+        var slider = sliderNode.gameObject.AddComponent<Slider>();
+        slider.targetGraphic = handle.GetComponent<Image>();
+        var colors = slider.colors;
+        colors.disabledColor = new Color(1, 1, 1, .35f);
+        slider.colors = colors;
+        slider.handleRect = handle;
+        slider.minValue = MinFps;
+        slider.maxValue = MaxFps;
+        slider.wholeNumbers = true;
+        slider.SetValueWithoutNotify(_maxFps);
+        slider.interactable = _limitFps;
+        var value = AtlasUi.Text(row, _maxFps.ToString(), 16, height: 34);
+        AtlasUi.Width(value, 42);
+        value.alignment = TextAnchor.MiddleRight;
+
+        toggle.onValueChanged.AddListener(limited =>
+        {
+            _limitFps = limited;
+            slider.interactable = limited;
+            PlayerPrefs.SetInt(LimitFpsKey, limited ? 1 : 0);
+            ApplyFrameRate();
+        });
+        slider.onValueChanged.AddListener(fps =>
+        {
+            _maxFps = (int)fps;
+            value.text = _maxFps.ToString();
+            PlayerPrefs.SetInt(MaxFpsKey, _maxFps);
+            ApplyFrameRate();
+        });
+    }
+#endif
 
     private void DrawControlSettings()
     {

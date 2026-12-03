@@ -38,7 +38,8 @@ public static class SceneFileStore
     {
         if (NetworkManager.Singleton?.IsHost != true) return;
         bool authored = HasCampaign || MapController.Instance?.HasImage == true
-            || SceneEditor.Instance?.Model.Snapshot().edges.Length > 0 || SceneEditor.Instance?.Model.Snapshot().obstacles.Length > 0;
+            || SceneEditor.Instance?.Model.Snapshot().edges.Length > 0 || SceneEditor.Instance?.Model.Snapshot().obstacles.Length > 0
+            || ScenePropEditor.Instance?.Capture().objects.Length > 0;
         var tokens = UnityEngine.Object.FindObjectsByType<TokenController>(FindObjectsInactive.Exclude);
         foreach (var token in tokens) authored |= token.IsSpawned;
         if (!authored) return; // A blank lobby must not overwrite the last recovery file.
@@ -1026,6 +1027,7 @@ public static class SceneFileStore
             gridPosition = grid.GridOrigin, gridRotation = grid.GridRotation.eulerAngles,
             mapPosition = map.transform.position, mapRotation = map.transform.eulerAngles, mapScale = map.CurrentScale,
             geometry = SceneEditor.Instance.Model.Snapshot(), mapImage = Encode(mapBytes), includesPlayers = true,
+            props = ScenePropEditor.Instance?.Capture() ?? new SceneProps(),
             fog = FogManager.Instance?.Capture(history) ?? new SavedFog()
         };
         var savedActive = Array.Find(_campaign?.scenes ?? Array.Empty<CampaignScene>(),
@@ -1152,6 +1154,9 @@ public static class SceneFileStore
             if (checkedMaps.Add(entry.scene.mapImage)) Decode(entry.scene.mapImage, MapSync.MaxMapBytes);
             foreach (var token in entry.scene.tokens)
                 if (checkedPortraits.Add(token.portrait)) Decode(token.portrait, TokenImageSync.MaxPortraitBytes);
+            if (entry.scene.props.objects.Length > 0 && ScenePropEditor.Instance != null)
+                foreach (var texture in ScenePropEditor.Instance.PrepareTextures(entry.scene.props).Values)
+                    UnityEngine.Object.Destroy(texture);
         }
     }
 
@@ -1167,6 +1172,10 @@ public static class SceneFileStore
             throw new InvalidOperationException("Редактор сцены не готов.");
         var grid = UnityEngine.Object.FindAnyObjectByType<GridManager>();
         if (grid == null) throw new InvalidOperationException("Сетка не готова.");
+        var propEditor = ScenePropEditor.Instance;
+        if (propEditor == null && scene.props.objects.Length > 0)
+            throw new InvalidOperationException("Редактор объектов карты не готов.");
+        var propTextures = propEditor?.PrepareTextures(scene.props);
         // No current object is changed until the complete document and all images have been validated.
         SceneEditor.Instance.Deactivate();
         FogManager.Instance?.StopManual();
@@ -1184,6 +1193,8 @@ public static class SceneFileStore
             SceneEditor.Instance.Replace(scene.geometry);
             FogManager.Instance?.Restore(scene.fog);
             MapController.Instance.RestoreSceneMap(map, scene.mapPosition, scene.mapRotation, scene.mapScale);
+            propEditor?.Restore(scene.props, propTextures);
+            propTextures = null;
             RefreshTransitionMarkers();
             foreach (var data in scene.tokens)
             {
@@ -1201,6 +1212,8 @@ public static class SceneFileStore
         }
         finally
         {
+            if (propTextures != null)
+                foreach (var texture in propTextures.Values) UnityEngine.Object.Destroy(texture);
             if (!curtain && HostSceneCurtain.IsCurtainDown)
             {
                 if (applyCompleted) SceneEditor.Instance.RevealAfterMapTransfer();
