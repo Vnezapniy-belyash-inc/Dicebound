@@ -34,6 +34,7 @@ public sealed partial class MimicChestWindow : MonoBehaviour
     private readonly RawImage[,] _symbols = new RawImage[Rows + 1, Columns];
     private readonly RawImage[,] _winFrames = new RawImage[Rows, Columns];
     private GameObject _modal;
+    private RectTransform _chestRect;
     private RawImage _leverReady, _leverPulled;
     private Button _spinButton;
     private Texture2D[] _symbolTextures;
@@ -65,8 +66,15 @@ public sealed partial class MimicChestWindow : MonoBehaviour
     private void ReceiveRoll(MimicChestSession.Receipt result)
     {
         if (_modal == null) return;
+        var grid = result?.Grid();
+        if (grid == null || result.lengths == null || result.lengths.Length != MimicChestRules.Lines.Length ||
+            System.Array.Exists(result.lengths, length => length < 0 || length > Columns))
+        {
+            RejectSpin();
+            return;
+        }
         _spinning = true;
-        StartCoroutine(Spin(result));
+        StartCoroutine(Spin(result, grid));
     }
 
     private void Update()
@@ -147,6 +155,17 @@ public sealed partial class MimicChestWindow : MonoBehaviour
         RefreshProfile();
     }
 
+    private void LateUpdate()
+    {
+        if (_modal == null || !_modal.activeInHierarchy) return;
+
+        // LocalUiScale can raise the canvas scale above the size that fits this fixed artwork.
+        var viewport = ((RectTransform)_modal.transform).rect.size;
+        var design = _chestRect.sizeDelta;
+        float scale = Mathf.Clamp01(Mathf.Min((viewport.x - 12) / design.x, (viewport.y - 12) / design.y));
+        _chestRect.localScale = new Vector3(scale, scale, 1f);
+    }
+
     private static bool AdvanceCode(Key key, Key[] code, ref int position)
     {
         position = key == code[position] ? position + 1 : key == code[0] ? 1 : 0;
@@ -168,6 +187,7 @@ public sealed partial class MimicChestWindow : MonoBehaviour
         scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
 
         var chest = new GameObject("Chest", typeof(RectTransform)).GetComponent<RectTransform>();
+        _chestRect = chest;
         chest.SetParent(screen.transform, false);
         chest.anchorMin = chest.anchorMax = chest.pivot = new Vector2(0.5f, 0.5f);
         chest.sizeDelta = new Vector2(1340, 1174);
@@ -245,10 +265,9 @@ public sealed partial class MimicChestWindow : MonoBehaviour
         RefreshBalance();
     }
 
-    private IEnumerator Spin(MimicChestSession.Receipt receipt)
+    private IEnumerator Spin(MimicChestSession.Receipt receipt, int[,] result)
     {
         _requestDeadline = 0;
-        int[,] result = receipt.Grid();
         ClearEffects();
         ShowLocks(receipt.before);
         _collectionPanel.gameObject.SetActive(false);
@@ -352,9 +371,9 @@ public sealed partial class MimicChestWindow : MonoBehaviour
         _winLabel.text = "ВЫИГРЫШ";
         int lastWin = profile?.receipt?.payout ?? 0;
         _winDigits.text = lastWin.ToString();
-        if (profile != null && profile.remaining > 0 && profile.receipt != null)
+        if (profile != null && profile.remaining > 0 && profile.receipt?.Grid() is { } savedGrid)
         {
-            _grid = profile.receipt.Grid();
+            _grid = savedGrid;
             ShowGrid();
         }
         ShowLocks(profile?.captured ?? 0);

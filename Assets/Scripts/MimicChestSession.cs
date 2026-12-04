@@ -17,10 +17,18 @@ public sealed class MimicChestSession : MonoBehaviour
 
         internal int[,] Grid()
         {
+            // JsonUtility can materialize a missing receipt with an empty cells array.
+            if (cells == null || cells.Length != MimicChestRules.Rows * MimicChestRules.Columns)
+                return null;
+
             var grid = new int[MimicChestRules.Rows, MimicChestRules.Columns];
             for (int row = 0; row < MimicChestRules.Rows; row++)
                 for (int column = 0; column < MimicChestRules.Columns; column++)
-                    grid[row, column] = cells[row * MimicChestRules.Columns + column];
+                {
+                    int symbol = cells[row * MimicChestRules.Columns + column];
+                    if ((uint)symbol >= (uint)MimicChestRules.SymbolNames.Length) return null;
+                    grid[row, column] = symbol;
+                }
             return grid;
         }
     }
@@ -240,11 +248,13 @@ public sealed class MimicChestSession : MonoBehaviour
 
     void OnRequest(ulong sender, FastBufferReader reader)
     {
-        if (!IsMaster || reader.Length is not (12 or 44)) return;
+        // Netcode has already advanced the reader past the named-message header.
+        int payloadLength = reader.Length - reader.Position;
+        if (!IsMaster || payloadLength is not (12 or 44)) return;
         reader.ReadValueSafe(out int action);
         reader.ReadValueSafe(out int revision);
         reader.ReadValueSafe(out uint length);
-        if (length != reader.Length - 12 || (action == 0 ? length != 32 : length != 0)) return;
+        if (length != payloadLength - 12 || (action == 0 ? length != 32 : length != 0)) return;
         var request = new FixedString64Bytes();
         for (int i = 0; i < length; i++)
         {

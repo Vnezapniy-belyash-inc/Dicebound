@@ -38,7 +38,11 @@ public sealed class MobileWebInput : MonoBehaviour
     {
         var touch = Touchscreen.current;
         if (touch == null) return;
-        if (_canvas == null) CreateControls();
+        if (_canvas == null)
+        {
+            if (!touch.primaryTouch.press.isPressed) return;
+            CreateControls();
+        }
         _canvas.GetComponent<CanvasScaler>().scaleFactor = Mathf.Clamp(Mathf.Min(Screen.width / 400f, Screen.height / 280f), .75f, 2f);
         _canvas.enabled = Unity.Netcode.NetworkManager.Singleton != null && Unity.Netcode.NetworkManager.Singleton.IsConnectedClient;
         var module = EventSystem.current?.GetComponent<InputSystemUIInputModule>();
@@ -129,7 +133,7 @@ public sealed class MobileWebInput : MonoBehaviour
         textRect.sizeDelta = Vector2.zero;
         var text = textRoot.GetComponent<Text>();
         text.text = label;
-        text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        text.font = AtlasUi.Body;
         text.fontSize = 16;
         text.alignment = TextAnchor.MiddleCenter;
         text.color = Color.white;

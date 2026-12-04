@@ -1653,7 +1653,7 @@ public partial class TokenController : NetworkDraggable
         }
         if (info.Length > 260) info = info.Substring(0, char.IsHighSurrogate(info[259]) ? 259 : 260) + "…";
         info += "\nПКМ — действия и подробности";
-        var style = new GUIStyle(GUI.skin.label) { fontSize = 14, wordWrap = true, richText = false };
+        var style = new GUIStyle(GUI.skin.label) { font = AtlasUi.Body, fontSize = 14, wordWrap = true, richText = false };
         style.normal.textColor = VttUiSkin.Text;
         float width = Mathf.Min(Mathf.Clamp(style.CalcSize(new GUIContent(info)).x + 20, 110, 300), MenuScreenWidth - 8);
         float height = Mathf.Min(MenuScreenHeight - 8, style.CalcHeight(new GUIContent(info), width - 20) + 20);
