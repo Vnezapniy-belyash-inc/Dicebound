@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Unity.Netcode;
 using UnityEngine;
@@ -47,7 +47,7 @@ public partial class InitiativeTracker
                 int id=e.id;var row=AtlasUi.Row(_content,"Participant "+id,62,10);var layout=row.GetComponent<HorizontalLayoutGroup>();layout.childForceExpandWidth=false;layout.childAlignment=TextAnchor.MiddleLeft;layout.padding=new RectOffset(8,6,3,3);
                 var background=row.gameObject.AddComponent<Image>();VttUiSkin.Surface(background,e.current?AtlasUi.Raised:AtlasUi.Paper,5,false);background.raycastTarget=false;
                 if(e.current){active=row;var accent=AtlasUi.Panel(row,"CurrentTurnAccent",AtlasUi.Copper,true);accent.gameObject.AddComponent<LayoutElement>().ignoreLayout=true;accent.anchorMin=Vector2.zero;accent.anchorMax=new Vector2(0,1);accent.sizeDelta=new Vector2(3,0);accent.anchoredPosition=Vector2.zero;accent.GetComponent<Image>().raycastTarget=false;}
-                var name=AtlasUi.Text(row,(e.current?"▶ ":"")+e.name,17,title:e.current,height:56);var nameLayout=name.GetComponent<LayoutElement>();nameLayout.minWidth=0;nameLayout.preferredWidth=0;nameLayout.flexibleWidth=1;name.raycastTarget=true;UiOverflowTooltip.Attach(name,name.gameObject);
+                var name=AtlasUi.Text(row,(e.current?"▶ ":"")+e.name,17,title:e.current,height:56);var nameLayout=name.GetComponent<LayoutElement>();nameLayout.minWidth=0;nameLayout.preferredWidth=0;nameLayout.flexibleWidth=1;name.raycastTarget=true;UiOverflowTooltip.Attach(name,name.gameObject);TokenListHover.Bind(name.gameObject,e.tokenId);
                 if(master){
                     var scoreColumn=AtlasUi.Column(row,"Initiative",0,2);AtlasUi.Width(scoreColumn,84);AtlasUi.Text(scoreColumn,"Инициатива",12,AtlasUi.Muted,height:18);
                     var score=AtlasUi.Input(scoreColumn,e.initiative.ToString(),height:34);score.name="InitiativeValue";score.contentType=InputField.ContentType.IntegerNumber;score.characterLimit=4;score.onEndEdit.AddListener(v=>{if(!_atlasRebuildingRows)SetInitiativeById(id,v);});

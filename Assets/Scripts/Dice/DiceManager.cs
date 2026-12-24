@@ -28,6 +28,20 @@ public class DiceManager : MonoBehaviour
     // ─── список активных кубиков ───
     private readonly List<Dice> _activeDice = new();
     public IReadOnlyList<Dice> ActiveDice => _activeDice;
+    public const int LimitPerPlayer = 50;
+    internal const string LimitMessage = "На столе может быть не больше 50 ваших кубиков. Уберите часть кубиков и повторите попытку.";
+    internal int LiveCount
+    {
+        get
+        {
+            _activeDice.RemoveAll(die => die == null);
+            return _activeDice.Count;
+        }
+    }
+
+    internal static bool Fits(int existing, int requested) =>
+        existing >= 0 && requested > 0 && requested <= LimitPerPlayer - existing;
+
 
     /// <summary>Срабатывает когда любой кубик выдал результат.</summary>
     public event Action<Dice> OnAnyResult;
@@ -53,6 +67,11 @@ public class DiceManager : MonoBehaviour
     /// <summary>Создаёт кубик указанного типа в заданной позиции.</summary>
     public Dice SpawnDie(DieType type, Vector3 position)
     {
+        if (!Fits(LiveCount, 1))
+        {
+            DiceUI.Instance?.ShowToolNotice(LimitMessage, TableNoticeKind.Warning);
+            return null;
+        }
         GameObject go = new GameObject($"Die_{type}");
         go.transform.position = position + UnityEngine.Random.insideUnitSphere * spawnSpread;
         go.transform.rotation = UnityEngine.Random.rotation;
@@ -82,15 +101,6 @@ public class DiceManager : MonoBehaviour
     // ══════════════════════════════════════════════
     //  Массовые операции
     // ══════════════════════════════════════════════
-
-    /// <summary>Бросает все активные кубики.</summary>
-    public void RollAll()
-    {
-        foreach (var d in _activeDice)
-        {
-            d.Roll();
-        }
-    }
 
     /// <summary>Удаляет все кубики со сцены.</summary>
     public void ClearAll()

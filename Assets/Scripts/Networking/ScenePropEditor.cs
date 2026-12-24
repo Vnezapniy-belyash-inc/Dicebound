@@ -7,7 +7,7 @@ using UnityEngine.InputSystem;
 
 public sealed partial class ScenePropEditor : MonoBehaviour
 {
-    private enum Gesture { None, Move, Resize, Rotate }
+    private enum Gesture { None, Select, Move, Resize, Rotate }
 
     public static ScenePropEditor Instance { get; private set; }
     public static bool IsEditing => Instance != null && Instance._editing;
@@ -26,7 +26,15 @@ public sealed partial class ScenePropEditor : MonoBehaviour
     private Gesture _gesture;
     private SceneProp _preview;
     private ScenePropImage _placement;
-    private Vector2 _startPointer;
+    private Vector2 _startPointer, _startScreen, _currentScreen, _placementPointer;
+    private readonly HashSet<int> _selection = new();
+    private int _rangeAnchor = -1;
+    private bool _gestureMoved, _extendSelection, _showPlacementPreview;
+    private SceneProps _gestureState;
+    private SceneProp[] _movePreview, _repeatSet;
+
+    private bool HasPlacement => _placement != null || _repeatSet != null;
+    private static bool ControlHeld => Keyboard.current?.ctrlKey.isPressed == true;
 
     private Transform Anchor => MapController.Instance != null ? MapController.Instance.transform : null;
     private float MapScale => Mathf.Max(.01f, MapController.Instance?.CurrentScale ?? 1);
@@ -128,7 +136,7 @@ public sealed partial class ScenePropEditor : MonoBehaviour
         UpdateVisuals();
     }
 
-    private void Commit(SceneProp[] objects, ScenePropImage newImage = null)
+    private void Commit(SceneProp[] objects, ScenePropImage newImage = null, string undoLabel = null)
     {
         if (!IsMaster) return;
         var used = objects.Select(prop => prop.imageId).ToHashSet();
@@ -138,8 +146,23 @@ public sealed partial class ScenePropEditor : MonoBehaviour
         try
         {
             state.Validate();
+            var previous = _state;
             Apply(state, PrepareTextures(state, reuse: true));
             Publish();
+            if (undoLabel != null)
+            {
+                GameMasterUndo.Record(undoLabel, () =>
+                {
+                    if (this == null || !ReferenceEquals(_state, state))
+                        throw new InvalidOperationException("Состав объектов карты изменился.");
+                    var textures = PrepareTextures(previous, reuse: true);
+                    CancelGesture();
+                    ClearSelection();
+                    Apply(previous, textures);
+                    Publish();
+                    RefreshInspector();
+                });
+            }
         }
         catch (Exception ex) { Notify(ex.Message); }
         RefreshInspector();
@@ -162,10 +185,11 @@ public sealed partial class ScenePropEditor : MonoBehaviour
     {
         if (!_editing) return;
         _editing = false;
-        _preview = null;
-        _gesture = Gesture.None;
+        CancelGesture();
         _placement = null;
-        _selected = -1;
+        _repeatSet = null;
+        _showPlacementPreview = false;
+        ClearSelection();
         _panel?.SetActive(false);
         GameplayInputGate.MarkToolExit();
     }
@@ -173,7 +197,8 @@ public sealed partial class ScenePropEditor : MonoBehaviour
     private void Update()
     {
         UpdateNetwork();
-        if (!_editing || !IsMaster) return;
+        if (!_editing) return;
+        if (!IsMaster) { Close(); return; }
         if (FogManager.IsManualEditing || FogManager.Instance?.Preview == true ||
             MeasurementTool.Instance?.IsLocalActive == true)
         {
@@ -182,33 +207,31 @@ public sealed partial class ScenePropEditor : MonoBehaviour
         }
         var mouse = Mouse.current;
         if (GameplayInputGate.AllowsKeyboardHotkeys && (Keyboard.current?.escapeKey.wasPressedThisFrame == true ||
-            _placement != null && mouse?.rightButton.wasPressedThisFrame == true))
+            HasPlacement && mouse?.rightButton.wasPressedThisFrame == true))
         {
-            if (_placement != null) CancelPlacement();
+            if (HasPlacement) CancelPlacement();
             else if (_gesture == Gesture.None) Close();
             else
             {
-                _preview = null;
-                _gesture = Gesture.None;
+                CancelGesture();
                 RefreshInspector();
             }
             GameplayInputGate.MarkToolExit();
             return;
         }
+        _showPlacementPreview = false;
         if (mouse == null) return;
-        if (_gesture != Gesture.None && !mouse.leftButton.isPressed)
+        if (_gesture != Gesture.None && !ReferenceEquals(_gestureState, _state))
         {
-            var objects = (SceneProp[])_state.objects.Clone();
-            var before = objects[_selected];
-            objects[_selected] = _preview;
-            _preview = null;
-            _gesture = Gesture.None;
-            var after = objects[_selected];
-            if (before.position != after.position || before.size != after.size || before.angle != after.angle)
-                Commit(objects);
+            CancelGesture();
+            ClearSelection();
+            RefreshInspector();
+        }
+        if (!GameplayInputGate.AllowsWorldPointerInput)
+        {
+            if (!mouse.leftButton.isPressed) CancelGesture();
             return;
         }
-        if (!GameplayInputGate.AllowsWorldPointerInput) return;
         var camera = Camera.main;
         if (camera == null) return;
         Vector2 screen = mouse.position.ReadValue();
@@ -217,8 +240,14 @@ public sealed partial class ScenePropEditor : MonoBehaviour
         Vector3 local = Quaternion.Inverse(AnchorRotation) * (ray.GetPoint(distance) - AnchorPosition) / MapScale;
         var pointer = new Vector2(local.x, local.z);
 
+        _placementPointer = pointer;
+        _showPlacementPreview = _repeatSet != null;
         if (mouse.leftButton.wasPressedThisFrame) BeginGesture(camera, screen, pointer);
-        if (_gesture != Gesture.None && _preview != null) PreviewGesture(pointer);
+        if (_gesture == Gesture.None) return;
+        _currentScreen = screen;
+        _gestureMoved |= (screen - _startScreen).sqrMagnitude >= 16;
+        if (_gestureMoved) PreviewGesture(pointer);
+        if (!mouse.leftButton.isPressed) FinishGesture(camera);
     }
 
     private void BeginGesture(Camera camera, Vector2 screen, Vector2 pointer)
@@ -231,22 +260,45 @@ public sealed partial class ScenePropEditor : MonoBehaviour
                 size = SceneProps.SizeForPlacement(_placementImageSize, cellSize, MapScale) }).ToArray(), image);
             return;
         }
-        _gesture = Gesture.None;
-        if (Selected != null)
+        if (_repeatSet != null)
+        {
+            PlaceRepeatSet(pointer);
+            return;
+        }
+
+        _gestureState = _state;
+        _startScreen = _currentScreen = screen;
+        _startPointer = pointer;
+        _gestureMoved = false;
+        _extendSelection = ControlHeld;
+
+        if (!_extendSelection && _selection.Count == 1 && Selected != null)
         {
             if (NearHandle(camera, screen, Selected, true)) _gesture = Gesture.Rotate;
             else if (NearHandle(camera, screen, Selected, false)) _gesture = Gesture.Resize;
+            if (_gesture != Gesture.None)
+            {
+                _preview = Copy(Selected);
+                return;
+            }
         }
-        if (_gesture == Gesture.None)
+
+        int hit = Array.FindLastIndex(_state.objects, prop => Contains(prop, pointer));
+        if (hit < 0)
         {
-            if (Selected == null || !Contains(Selected, pointer))
-                _selected = Array.FindLastIndex(_state.objects, prop => Contains(prop, pointer));
-            RefreshInspector();
-            if (Selected == null) return;
-            _gesture = Gesture.Move;
+            _gesture = Gesture.Select;
+            return;
         }
-        _startPointer = pointer;
-        _preview = Copy(Selected);
+
+        if (_extendSelection)
+        {
+            SelectObject(hit, true, false);
+            return;
+        }
+
+        if (!_selection.Contains(hit)) SelectObject(hit, false, false);
+        _selected = hit;
+        _gesture = Gesture.Move;
     }
 
     private static bool Contains(SceneProp prop, Vector2 pointer)
@@ -261,8 +313,13 @@ public sealed partial class ScenePropEditor : MonoBehaviour
         Vector2 change = pointer - _startPointer;
         if (_gesture == Gesture.Move)
         {
-            Vector2 position = start.position + change;
-            _preview.position = new Vector2(Mathf.Clamp(position.x, -10000, 10000), Mathf.Clamp(position.y, -10000, 10000));
+            _movePreview = (SceneProp[])_gestureState.objects.Clone();
+            foreach (int index in _selection)
+            {
+                var copy = Copy(_gestureState.objects[index]);
+                copy.position += change;
+                _movePreview[index] = copy;
+            }
         }
         else if (_gesture == Gesture.Rotate)
         {
@@ -283,6 +340,122 @@ public sealed partial class ScenePropEditor : MonoBehaviour
             }
             else _preview.size = new Vector2(ClampSize(size.x), ClampSize(size.y));
         }
+    }
+
+    private void FinishGesture(Camera camera)
+    {
+        var mode = _gesture;
+        bool moved = _gestureMoved;
+        var objects = _movePreview;
+        var preview = _preview;
+        CancelGesture();
+
+        if (mode == Gesture.Select)
+        {
+            if (!_extendSelection) ClearSelection();
+            if (moved)
+            {
+                Rect frame = SelectionFrame;
+                for (int i = 0; i < _state.objects.Length; i++)
+                {
+                    Vector3 center = camera.WorldToScreenPoint(World(_state.objects[i].position));
+                    if (center.z > 0 && center.x >= frame.xMin && center.x <= frame.xMax &&
+                        center.y >= frame.yMin && center.y <= frame.yMax)
+                        _selection.Add(i);
+                }
+                if (_selection.Count != 0) _rangeAnchor = _selected = _selection.Min();
+            }
+            RefreshInspector();
+        }
+        else if (mode == Gesture.Move)
+        {
+            if (objects != null && _selection.Any(i => objects[i].position != _state.objects[i].position))
+                Commit(objects, undoLabel: "перемещение объектов карты");
+            else if (!moved)
+                SelectObject(_selected, false, false);
+        }
+        else if (moved && preview != null && Selected != null &&
+            (preview.size != Selected.size || preview.angle != Selected.angle))
+        {
+            objects = (SceneProp[])_state.objects.Clone();
+            objects[_selected] = preview;
+            Commit(objects);
+        }
+    }
+
+    private Rect SelectionFrame => Rect.MinMaxRect(
+        Mathf.Min(_startScreen.x, _currentScreen.x), Mathf.Min(_startScreen.y, _currentScreen.y),
+        Mathf.Max(_startScreen.x, _currentScreen.x), Mathf.Max(_startScreen.y, _currentScreen.y));
+
+    private void SelectObject(int index, bool toggle, bool range)
+    {
+        if (range && _rangeAnchor >= 0)
+        {
+            _selection.Clear();
+            for (int i = Mathf.Min(index, _rangeAnchor); i <= Mathf.Max(index, _rangeAnchor); i++)
+                _selection.Add(i);
+        }
+        else
+        {
+            if (!toggle) _selection.Clear();
+            if (!toggle || !_selection.Remove(index)) _selection.Add(index);
+            _rangeAnchor = _selection.Contains(index) ? index : -1;
+        }
+        _selected = _selection.Contains(index) ? index : _selection.Count == 0 ? -1 : _selection.Min();
+        RefreshInspector();
+    }
+
+    private void ClearSelection()
+    {
+        _selection.Clear();
+        _selected = _rangeAnchor = -1;
+    }
+
+    private void CancelGesture()
+    {
+        _gesture = Gesture.None;
+        _gestureState = null;
+        _preview = null;
+        _movePreview = null;
+    }
+
+    private void OnApplicationFocus(bool focused)
+    {
+        if (!focused) CancelGesture();
+    }
+
+    private void StartRepeatSet()
+    {
+        Vector2 origin = Selected.position;
+        _repeatSet = _selection.OrderBy(i => i).Select(i =>
+        {
+            var copy = Copy(_state.objects[i]);
+            copy.position -= origin;
+            return copy;
+        }).ToArray();
+        _placement = null;
+        RefreshInspector();
+    }
+
+    private void PlaceRepeatSet(Vector2 pointer)
+    {
+        if (_repeatSet.Any(prop => !_textures.ContainsKey(prop.imageId)))
+        {
+            CancelPlacement();
+            return;
+        }
+        if (_state.objects.Length + _repeatSet.Length > SceneProps.MaxObjects)
+        {
+            Notify("На карте недостаточно места для всего набора.");
+            return;
+        }
+        var copies = _repeatSet.Select(prop =>
+        {
+            var copy = Copy(prop);
+            copy.position += pointer;
+            return copy;
+        });
+        Commit(_state.objects.Concat(copies).ToArray(), undoLabel: "копирование набора объектов");
     }
 
     private static float ClampSize(float value) => Mathf.Clamp(value, SceneProps.MinSize, SceneProps.MaxSize);
@@ -314,7 +487,8 @@ public sealed partial class ScenePropEditor : MonoBehaviour
     {
         for (int i = 0; i < _renderers.Count; i++)
         {
-            var prop = i == _selected && _preview != null ? _preview : _state.objects[i];
+            var prop = _movePreview != null ? _movePreview[i]
+                : i == _selected && _preview != null ? _preview : _state.objects[i];
             var texture = _textures[prop.imageId];
             var target = _renderers[i].transform;
             Vector3 position = World(prop.position);

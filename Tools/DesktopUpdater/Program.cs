@@ -15,7 +15,20 @@ internal static class Program
         if (args.Length > 0 && args[0] == "--dicebound-update-worker")
             return RunWorker(args).GetAwaiter().GetResult();
 
-        VelopackApp.Build().SetAutoApplyOnStartup(false).Run();
+        if (args.Length != 0 && args[0].StartsWith("dicebound:", StringComparison.OrdinalIgnoreCase))
+            return args.Length == 1 ? LssProtocol.Forward(args[0]) : 2;
+        if (args.Length == 2 && args[0] == "--dicebound-lss-listen")
+            return LssProtocol.Listen(args[1]).GetAwaiter().GetResult();
+        if (args.Length == 1 && args[0] == "--dicebound-lss-unregister")
+        {
+            LssProtocol.Unregister();
+            return 0;
+        }
+
+        VelopackApp.Build().SetAutoApplyOnStartup(false)
+            .OnBeforeUninstallFastCallback(_ => LssProtocol.Unregister()).Run();
+        if (File.Exists(Path.Combine(AppContext.BaseDirectory, "..", "Update.exe")))
+            LssProtocol.Register();
 
         string gamePath = Path.Combine(AppContext.BaseDirectory, "Dicebound.exe");
         var start = new ProcessStartInfo(gamePath) { WorkingDirectory = AppContext.BaseDirectory, UseShellExecute = false };

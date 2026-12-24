@@ -10,6 +10,8 @@ public partial class DiceUI
     private RectTransform _nativeNoticePanel;
     private Text _nativeNotice, _nativeNoticeGlyph, _nativeToolHint;
     private Image _nativeNoticeBadge, _nativeNoticeDie;
+    private Button _nativeDismissError;
+    private string _persistentToolError;
     private string _toolNoticeText;
     private float _toolNoticeUntil;
     private TableNoticeKind _toolNoticeKind;
@@ -20,6 +22,14 @@ public partial class DiceUI
 
     public void ShowToolNotice(string message, TableNoticeKind kind = TableNoticeKind.Info)
     {
+        if (kind == TableNoticeKind.Error)
+        {
+            if (_persistentToolError == message) return;
+            _persistentToolError = message;
+        }
+        else if (_toolNoticeText == message && _toolNoticeKind == kind && Time.unscaledTime < _toolNoticeUntil)
+            return;
+
         _toolNoticeText = message;
         _toolNoticeKind = kind;
         _toolNoticeUntil = Time.unscaledTime + TableNoticeSeconds;
@@ -55,6 +65,17 @@ public partial class DiceUI
         _nativeNoticePanel.GetComponent<Image>().raycastTarget = false;
         _nativeNotice = AtlasUi.Text(_nativeNoticePanel, "", 16, AtlasUi.Ink);
         AtlasUi.Fill(_nativeNotice.rectTransform, 56, 7, 13, 7);
+        _nativeDismissError = AtlasUi.CloseButton(_nativeNoticePanel, () =>
+        {
+            _persistentToolError = null;
+            if (_toolNoticeKind == TableNoticeKind.Error) _toolNoticeUntil = 0;
+            UpdateNoticeContent();
+            RefreshTableNotice();
+        });
+        var closeRect = (RectTransform)_nativeDismissError.transform;
+        closeRect.anchorMin = closeRect.anchorMax = closeRect.pivot = new Vector2(1, .5f);
+        closeRect.anchoredPosition = new Vector2(-8, 0);
+        closeRect.sizeDelta = new Vector2(36, 34);
 
         var badge = AtlasUi.Panel(_nativeNoticePanel, "NoticeBadge", AtlasUi.Forest);
         _nativeNoticeBadge = badge.GetComponent<Image>();
@@ -94,10 +115,14 @@ public partial class DiceUI
 
     private void UpdateNoticeContent()
     {
-        _nativeNotice.text = _toolNoticeText ?? "";
-        var (color, glyph) = _toolNoticeKind switch
+        bool critical = !string.IsNullOrEmpty(_persistentToolError);
+        _nativeNotice.text = _persistentToolError ?? _toolNoticeText ?? "";
+        _nativeDismissError.gameObject.SetActive(critical);
+        AtlasUi.Fill(_nativeNotice.rectTransform, 56, 7, critical ? 50 : 13, 7);
+        var noticeKind = critical ? TableNoticeKind.Error : _toolNoticeKind;
+        var (color, glyph) = noticeKind switch
         {
-            TableNoticeKind.Error => (new Color(.67f, .17f, .16f), "×"),
+            TableNoticeKind.Error => (AtlasUi.Danger, "×"),
             TableNoticeKind.Warning => (new Color(.62f, .37f, .13f), "!"),
             TableNoticeKind.Success => (new Color(.20f, .42f, .27f), "✓"),
             TableNoticeKind.Roll => (AtlasUi.Copper, "◆"),
@@ -105,7 +130,7 @@ public partial class DiceUI
         };
         VttUiSkin.Surface(_nativeNoticeBadge, color, 30, false);
         _nativeNoticeBadge.raycastTarget = false;
-        bool showDie = _toolNoticeKind == TableNoticeKind.Roll && _nativeNoticeDie.sprite != null;
+        bool showDie = noticeKind == TableNoticeKind.Roll && _nativeNoticeDie.sprite != null;
         _nativeNoticeDie.enabled = showDie;
         _nativeNoticeGlyph.text = glyph;
         _nativeNoticeGlyph.enabled = !showDie;
@@ -114,7 +139,8 @@ public partial class DiceUI
     private void RefreshTableNotice()
     {
         bool allowed = GameplayInputGate.AllowsImGuiOverlays;
-        bool show = allowed && Time.unscaledTime < _toolNoticeUntil && !string.IsNullOrEmpty(_toolNoticeText);
+        bool show = allowed && (!string.IsNullOrEmpty(_persistentToolError) ||
+            Time.unscaledTime < _toolNoticeUntil && !string.IsNullOrEmpty(_toolNoticeText));
         _nativeNoticePanel.gameObject.SetActive(show);
         _nativeToolHint.gameObject.SetActive(allowed && !show && LocalControls.TokenHover && _nativeTool != 0);
     }

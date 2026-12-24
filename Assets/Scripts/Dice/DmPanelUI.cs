@@ -118,6 +118,9 @@ public partial class DmPanelUI : MonoBehaviour
         }
         if (_transitionPanel != null && _transitionPanel.activeSelf && _transitionPickingCell)
             UpdateTransitionCellPicker();
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+        RefreshLssPage();
+#endif
         if (Time.unscaledTime < _nextRefresh) return;
         _nextRefresh = Time.unscaledTime + 1f;
         Refresh();
@@ -381,6 +384,8 @@ public partial class DmPanelUI : MonoBehaviour
     {
         try
         {
+            if (!string.IsNullOrEmpty(_selectedReferenceId) && _referenceSource != CurrentReferenceSource())
+                throw new FormatException("Запись изменилась. Перечитайте её перед сохранением.");
             var tags = ReferenceTagText.Parse(_referenceTags.text);
             var entry = new ReferenceEntry
             {
@@ -525,13 +530,22 @@ public partial class DmPanelUI : MonoBehaviour
     {
         try
         {
+            if (!string.IsNullOrEmpty(_selectedStatBlockId) && _statBlockSource != CurrentStatBlockSource())
+                throw new FormatException("Статблок изменился. Перечитайте его перед сохранением.");
+            if (string.IsNullOrWhiteSpace(_statBlockInputs[0].text) || _statBlockInputs[0].text.Length > 128)
+                throw new FormatException("Укажите название статблока длиной до 128 символов.");
+            if (!int.TryParse(_statBlockInputs[4].text, out int armor) || armor < 0 || armor > 999)
+                throw new FormatException("Введите КД от 0 до 999.");
+            if (!int.TryParse(_statBlockInputs[5].text, out int health) || health < 0 || health > 999999)
+                throw new FormatException("Введите ХП от 0 до 999999.");
             string abilityText = string.IsNullOrWhiteSpace(_statBlockInputs[7].text)
                 ? "10,10,10,10,10,10" : _statBlockInputs[7].text;
             string[] abilities = abilityText.Split(',');
             if (abilities.Length != 6) throw new FormatException("Укажите шесть характеристик через запятую.");
             var stats = new int[6];
             for (int i = 0; i < stats.Length; i++)
-                if (!int.TryParse(abilities[i].Trim(), out stats[i])) throw new FormatException("Проверьте шесть характеристик.");
+                if (!int.TryParse(abilities[i].Trim(), out stats[i]) || stats[i] < 1 || stats[i] > 40)
+                    throw new FormatException($"Введите характеристику «{new[] { "СИЛ", "ЛОВ", "ТЕЛ", "ИНТ", "МДР", "ХАР" }[i]}» от 1 до 40.");
             var actions = StatBlockActionText.Parse(_statBlockInputs[10].text);
             var block = new StatBlockDefinition
             {
@@ -539,8 +553,8 @@ public partial class DmPanelUI : MonoBehaviour
                 creatureType = _statBlockInputs[1].text,
                 size = string.IsNullOrWhiteSpace(_statBlockInputs[2].text) ? "Средний" : _statBlockInputs[2].text,
                 alignment = _statBlockInputs[3].text,
-                armorClass = int.Parse(_statBlockInputs[4].text),
-                hitPoints = int.Parse(_statBlockInputs[5].text), speed = _statBlockInputs[6].text,
+                armorClass = armor,
+                hitPoints = health, speed = _statBlockInputs[6].text,
                 strength = stats[0], dexterity = stats[1], constitution = stats[2],
                 intelligence = stats[3], wisdom = stats[4], charisma = stats[5],
                 challengeRating = _statBlockInputs[8].text, description = _statBlockInputs[9].text,
@@ -921,9 +935,10 @@ public partial class DmPanelUI : MonoBehaviour
             string id = token.SceneId;
             string marker = _selectedTokenTransferIds.Contains(id) ? "☑" : "☐";
             string label = (token.IsHero ? "Герой: " : "NPC: ") + (string.IsNullOrWhiteSpace(token.TokenName) ? "Токен" : token.TokenName);
-            Button(_tokenTransferList, $"{marker}  {label}", 320, 30, 0, -i * 34,
+            var transfer = Button(_tokenTransferList, $"{marker}  {label}", 320, 30, 0, -i * 34,
                 () => { if (!_selectedTokenTransferIds.Add(id)) _selectedTokenTransferIds.Remove(id); RefreshTokenTransferList(true); },
                 VttUiSkin.Button);
+            TokenListHover.Bind(transfer, id);
         }
         if (heroes.Length == 0)
             Label(_tokenTransferList, "В активной сцене нет токенов", 12, VttUiSkin.Muted,
@@ -1103,6 +1118,7 @@ public partial class DmPanelUI : MonoBehaviour
                     else _selectedInitiativeTokenIds.Add(token.SceneId);
                     RefreshTokens(true);
                 }, VttUiSkin.Button);
+            TokenListHover.Bind(row, token.SceneId);
             var nameLabel = Label(row.transform, token.TokenName, 13, VttUiSkin.Text, TextAnchor.MiddleLeft,
                 new Vector2(0, 1), new Vector2(0, 1), new Vector2(172, 24), new Vector2(36, -3), true);
             UiOverflowTooltip.Attach(nameLabel, row);

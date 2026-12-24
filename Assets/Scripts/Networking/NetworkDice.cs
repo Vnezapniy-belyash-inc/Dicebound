@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Unity.Netcode;
 using Unity.Netcode.Components;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 /// <summary>
 /// Сетевой кубик. Сервер выдаёт право броска, бросающий считает его физику.
@@ -16,7 +17,7 @@ using UnityEngine;
 public class NetworkDice : NetworkDraggable, IDice
 {
     private const float MaxLaunchSpeed = 30f;
-    private const float MaxLaunchSpin = 20f;
+    private const float MaxLaunchSpin = 28f;
     private const float ThrowSendInterval = 1f / 30f;
     private const float ThrowPlaybackDelay = .1f;
     private const float ThrowPacketTimeout = 3f;
@@ -47,10 +48,7 @@ public class NetworkDice : NetworkDraggable, IDice
     public event Action<NetworkDice> OnResultReady;
 
     [Header("Физика")]
-    public float rollForce = 8f;
-    public float maxTorque = 12f;
     public float stopThreshold = 0.15f;
-    public float settleTime = 0.6f;
 
     [Header("Отображение")]
     public float textOffset = 0.02f;
@@ -83,6 +81,7 @@ public class NetworkDice : NetworkDraggable, IDice
     private bool _didInit;
     public bool IsReady => IsSpawned && _didInit;
     private ulong _lastThrower;
+    private NetworkDice _percentilePartner;
     private Rigidbody _localThrowBody;
     private int _localThrowGesture, _remoteThrowGesture;
     private float _localThrowStart, _nextThrowSend;
@@ -99,6 +98,7 @@ public class NetworkDice : NetworkDraggable, IDice
         HasResult = false;
         Result = -1;
         _settleTimer = 0f;
+        _tableSlideTime = 0f;
     }
 
     /// <summary>Вызывается на сервере при спавне.</summary>
@@ -148,6 +148,8 @@ public class NetworkDice : NetworkDraggable, IDice
         base.OnNetworkSpawn();
         _rb = GetComponent<Rigidbody>();
         UpdatePhysicsAuthority();
+        _heldInSheet.OnValueChanged += OnHeldInSheetChanged;
+        if (_heldInSheet.Value != 0) OnHeldInSheetChanged(0, _heldInSheet.Value);
 
         ApplyDiceColor(_netDiceColor.Value);
         _netDiceColor.OnValueChanged += (old, val) => ApplyDiceColor(val);
@@ -163,6 +165,14 @@ public class NetworkDice : NetworkDraggable, IDice
 
     public override void OnNetworkDespawn()
     {
+        _heldInSheet.OnValueChanged -= OnHeldInSheetChanged;
+        if (_percentilePartner)
+        {
+            var other = _percentilePartner;
+            _percentilePartner = other._percentilePartner = null;
+            if (other.IsSpawned && other.HasResult && NetworkManager.IsListening)
+                other.PublishResult();
+        }
         _localThrowGesture = 0;
         _localThrowBody = null;
         _remoteThrowClient = NetworkDragLease.NoController;
@@ -200,10 +210,6 @@ public class NetworkDice : NetworkDraggable, IDice
 
         var color = new Color(rgb.x, rgb.y, rgb.z);
         renderer.material.SetColor("_BaseColor", color);
-
-        var highlight = GetComponent<DiceHighlight>();
-        if (highlight != null)
-            highlight.RefreshBaseColor(color);
     }
 
     [Rpc(SendTo.NotServer)]
@@ -239,7 +245,7 @@ public class NetworkDice : NetworkDraggable, IDice
 
         var (mesh, faces) = DieMeshGenerator.Generate(type);
         _faces = faces;
-        GetComponent<MeshFilter>().mesh = mesh;
+        GetComponent<MeshFilter>().sharedMesh = DiceFinish.Visual(type, mesh, faces);
 
         var renderer = GetComponent<MeshRenderer>();
         Shader urpLit = Shader.Find("Universal Render Pipeline/Lit");
@@ -247,7 +253,7 @@ public class NetworkDice : NetworkDraggable, IDice
         {
             Material mat = new Material(urpLit);
             mat.SetColor("_BaseColor", new Color(0.5f, 0.5f, 0.5f)); // серый
-            mat.SetFloat("_Smoothness", 0f);
+            mat.SetFloat("_Smoothness", .56f);
             mat.SetInt("_Cull", 2);
             renderer.material = mat;
 
@@ -260,18 +266,23 @@ public class NetworkDice : NetworkDraggable, IDice
         MeshCollider mc = GetComponent<MeshCollider>();
         mc.sharedMesh = mesh;
         mc.convex = true;
+        DiceMotion.Configure(mc);
 
         _rb.useGravity = true;
         _rb.mass = 0.3f;
         _rb.angularDamping = 0.3f;
+        DiceMotion.ConfigureSleep(_rb, type);
         _rb.linearDamping = 0.2f;
 
         CreateFaceLabels();
         gameObject.AddComponent<DiceHighlight>();
+        gameObject.AddComponent<DiceContactShadow>();
         _cam = Camera.main;
         _didInit = true;
 
         ApplyDiceColor(_netDiceColor.Value);
+        if (!IsServer && IsOwner && _heldInSheet.Value != 0)
+            NetworkDiceManager.Instance?.RegisterLocalSheetDie((int)(_heldInSheet.Value >> 32), (int)(uint)_heldInSheet.Value, this);
     }
 
     private void CreateFaceLabels()
@@ -283,31 +294,15 @@ public class NetworkDice : NetworkDraggable, IDice
                 Destroy(child.gameObject);
         }
 
-        _faceRenderers = new MeshRenderer[_faces.Length];
-        for (int i = 0; i < _faces.Length; i++)
-        {
-            var fd = _faces[i];
-            string label = FormatFaceValue(DieType, fd.value);
-            GameObject labelObj = new GameObject($"FaceLabel{i}");
-            labelObj.transform.SetParent(transform, false);
-            labelObj.transform.localPosition = fd.center + fd.normal * textOffset;
-            labelObj.transform.localRotation = Quaternion.LookRotation(-fd.normal);
-            TextMesh tm = labelObj.AddComponent<TextMesh>();
-            tm.text = label;
-            tm.fontSize = fontSize;
-            tm.color = textColor;
-            tm.anchor = TextAnchor.MiddleCenter;
-            tm.alignment = TextAlignment.Center;
-            tm.characterSize = 0.04f;
-
-            MeshRenderer mr = labelObj.GetComponent<MeshRenderer>();
-            _faceRenderers[i] = mr;
-            DiceLabelSetup.ApplyLabelMaterial(mr, textColor);
-        }
+        _faceRenderers = DiceLabelSetup.Create(transform, DieType, _faces, textOffset, fontSize, textColor);
     }
 
-    protected override bool CanStartLocalDrag => _localThrowBody == null;
-    protected override bool CanStartServerDrag => _didInit && _rb != null && !HasRemoteThrow;
+    protected override bool CanStartLocalDrag => _localThrowBody == null && (_heldInSheet.Value == 0 || IsOwner);
+    protected override bool CanStartServerDrag => _didInit && _rb != null && !HasRemoteThrow && !_percentilePartner &&
+        (!_lssRoll || _heldInSheet.Value != 0);
+    protected override bool CanClientStartDrag(ulong client) => _heldInSheet.Value == 0 || client == OwnerClientId;
+    protected override bool CanCommitDrag(Vector3 position) => _heldInSheet.Value == 0 ||
+        (FindAnyObjectByType<GridManager>() is GridManager grid && grid.IsPointOnMap(position));
 
     public void ThrowDrag(int gesture, Vector3 position, Vector3 velocity, Vector3 spin)
     {
@@ -316,9 +311,14 @@ public class NetworkDice : NetworkDraggable, IDice
         velocity = Vector3.ClampMagnitude(velocity, MaxLaunchSpeed);
         spin = Vector3.ClampMagnitude(spin, MaxLaunchSpin);
         FinishDrag(gesture, position, velocity, spin, cancel: false);
-        if (IsServer) return;
+        if (!IsServer) BeginLocalPhysicalThrow(gesture, position, velocity, spin);
+    }
 
+    private void BeginLocalPhysicalThrow(int gesture, Vector3 position, Vector3 velocity, Vector3 spin)
+    {
+        DragPreview.WaitForFinish(gesture);
         _localThrowBody = DragPreview.BeginPhysicalThrow(position, _rb, GetComponent<MeshCollider>());
+        DiceMotion.ConfigureSleep(_localThrowBody, DieType);
         _localThrowBody.linearVelocity = velocity;
         _localThrowBody.angularVelocity = spin;
         _localThrowGesture = gesture;
@@ -340,21 +340,24 @@ public class NetworkDice : NetworkDraggable, IDice
 
     protected override void OnServerDragFinished(Vector3 velocity, Vector3 spin, bool cancel)
     {
-        _rb.isKinematic = false;
         if (cancel)
         {
-            IsRolling = false;
-            _rb.linearVelocity = Vector3.zero;
-            _rb.angularVelocity = Vector3.zero;
+            OnServerDragAborted();
             return;
         }
-        _lastThrower = FinishingDragClient;
+        StartPhysicalThrowOnServer(FinishingDragClient, FinishingDragGesture, velocity, spin);
+        if (_heldInSheet.Value != 0) _heldInSheet.Value = 0;
+    }
+
+    private void StartPhysicalThrowOnServer(ulong thrower, int remoteGesture, Vector3 velocity, Vector3 spin)
+    {
+        _lastThrower = thrower;
         StartRoll();
-        if (FinishingDragClient != NetworkManager.LocalClientId)
+        if (remoteGesture != 0 && thrower != NetworkManager.LocalClientId)
         {
             _rb.isKinematic = true;
-            _remoteThrowClient = FinishingDragClient;
-            _remoteThrowGesture = FinishingDragGesture;
+            _remoteThrowClient = thrower;
+            _remoteThrowGesture = remoteGesture;
             _remoteThrowStart = _lastThrowPacket = Time.unscaledTime;
             _latestPoseTime = -1f;
             _receivedFinalPose = false;
@@ -362,6 +365,7 @@ public class NetworkDice : NetworkDraggable, IDice
             _playedPose = new ThrowPose(0f, transform.position, transform.rotation, false);
             return;
         }
+        _rb.isKinematic = false;
         _rb.interpolation = RigidbodyInterpolation.Interpolate;
         _rb.linearVelocity = Vector3.ClampMagnitude(velocity, MaxLaunchSpeed);
         _rb.angularVelocity = Vector3.ClampMagnitude(spin, MaxLaunchSpin);
@@ -369,46 +373,63 @@ public class NetworkDice : NetworkDraggable, IDice
 
     protected override void OnServerDragAborted()
     {
-        _rb.isKinematic = false;
         IsRolling = false;
-        _rb.linearVelocity = Vector3.zero;
-        _rb.angularVelocity = Vector3.zero;
-    }
-
-    public void Roll()
-    {
-        if (!IsSpawned) return;
-        if (!IsServer) { RollServerRpc(); return; }
-        RollOnServer(NetworkManager.LocalClientId);
-    }
-
-    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
-    private void RollServerRpc(RpcParams rpcParams = default) =>
-        RollOnServer(rpcParams.Receive.SenderClientId);
-
-    private void RollOnServer(ulong clientId)
-    {
-        if (!_didInit || HasRemoteThrow) return;
-        UpdateDragState();
-        if (DragLease.IsHeld && DragLease.Controller != clientId) return;
-        if (DragLease.IsHeld) AbortServerDrag();
-        _lastThrower = clientId;
-
+        if (_heldInSheet.Value != 0) return;
         _rb.isKinematic = false;
-        _rb.interpolation = RigidbodyInterpolation.Interpolate;
         _rb.linearVelocity = Vector3.zero;
         _rb.angularVelocity = Vector3.zero;
-        IsRolling = true;
-        HasResult = false;
-        Result = -1;
-        _settleTimer = 0f;
+    }
 
-        Vector3 forceDir = (Vector3.up * 0.8f + UnityEngine.Random.insideUnitSphere * 0.6f).normalized;
-        float force = rollForce * UnityEngine.Random.Range(0.7f, 1.3f);
-        _rb.AddForce(forceDir * force, ForceMode.Impulse);
+    private bool _lssRoll;
+    private readonly NetworkVariable<ulong> _heldInSheet = new(0);
 
-        Vector3 torque = UnityEngine.Random.insideUnitSphere * maxTorque;
-        _rb.AddTorque(torque, ForceMode.Impulse);
+    internal void HoldInSheet(int request, int slot)
+    {
+        if (!IsServer) return;
+        _lssRoll = true;
+        _heldInSheet.Value = (ulong)(uint)request << 32 | (uint)slot;
+    }
+
+    private void OnHeldInSheetChanged(ulong previous, ulong current)
+    {
+        bool held = current != 0;
+        if (TryGetComponent<Collider>(out var collider)) collider.enabled = !held && _localThrowBody == null;
+        if (held && IsServer)
+        {
+            _rb.interpolation = RigidbodyInterpolation.None;
+            _rb.isKinematic = true;
+        }
+    }
+
+    internal void HideHeldPreview(int gesture)
+    {
+        if (IsLocalDragActive(gesture))
+            DragPreview.DisplayTransform.gameObject.SetActive(false);
+    }
+
+    internal void LaunchFromHand(ulong player, Vector3 velocity, float energy, bool lss)
+    {
+        if (!IsServer || !_didInit) return;
+        StartPhysicalThrowOnServer(player, 0, velocity, DiceMotion.Spin(velocity, energy));
+        _lssRoll = lss;
+        if (_heldInSheet.Value != 0) _heldInSheet.Value = 0;
+    }
+
+    internal void ShakePreview(float angle)
+    {
+        DragPreview.Tumble(angle);
+        if (IsServer) _rb.rotation = DisplayTransform.rotation;
+    }
+
+    public override void OnDestroy()
+    {
+        if (_didInit) DiceFinish.Release(gameObject);
+        base.OnDestroy();
+    }
+
+    private void FixedUpdate()
+    {
+        DiceMotion.Gravity(IsServer ? _rb : _localThrowBody, DieType);
     }
 
     private void Update()
@@ -436,7 +457,63 @@ public class NetworkDice : NetworkDraggable, IDice
         bool stopped = body.linearVelocity.sqrMagnitude < stopThreshold * stopThreshold
             && body.angularVelocity.sqrMagnitude < stopThreshold * stopThreshold;
         _settleTimer = stopped ? _settleTimer + Time.deltaTime : 0f;
-        return _settleTimer >= settleTime;
+        return DiceMotion.ReadyToRead(DieType, _faces, body.rotation, _settleTimer) ||
+            FinishPersistentTableSlide(body);
+    }
+
+    private float _tableSlideTime;
+
+    private bool FinishPersistentTableSlide(Rigidbody body)
+    {
+        if (DieType != DieType.d20 || _faces == null || _faces.Length == 0) return false;
+        var velocity = body.linearVelocity;
+        var rotation = body.rotation;
+        bool slow = Mathf.Abs(velocity.y) < .85f &&
+            velocity.x * velocity.x + velocity.z * velocity.z < 2.56f &&
+            body.angularVelocity.sqrMagnitude < 16f;
+        var physics = body.gameObject.scene.GetPhysicsScene();
+        RaycastHit support = default;
+        bool onTable = slow && physics.Raycast(body.position, Vector3.down, out support, .62f,
+            Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
+            support.rigidbody == null && support.normal.y > .97f;
+        _tableSlideTime = onTable
+            ? _tableSlideTime + Time.deltaTime
+            : Mathf.Max(0, _tableSlideTime - Time.deltaTime * 2);
+        if (!onTable) return false;
+        if (_tableSlideTime < .85f)
+        {
+            float decay = Mathf.Exp(-2f * Time.deltaTime);
+            body.linearVelocity = new Vector3(velocity.x * decay, velocity.y, velocity.z * decay);
+            body.angularVelocity *= decay;
+            return false;
+        }
+
+        // The small contact impulses sometimes keep a D20 sliding indefinitely. Finish on
+        // its nearest face once it has spent sustained time moving slowly on the table.
+        Vector3 top = rotation * _faces[0].normal;
+        for (int i = 1; i < _faces.Length; i++)
+        {
+            Vector3 face = rotation * _faces[i].normal;
+            if (face.y > top.y) top = face;
+        }
+        rotation = Quaternion.FromToRotation(top, Vector3.up) * rotation;
+        Vector3 position = body.position;
+        var mesh = body.GetComponent<MeshCollider>()?.sharedMesh;
+        if (mesh != null)
+        {
+            float bottom = 0;
+            Vector3 scale = body.transform.lossyScale;
+            foreach (var vertex in mesh.vertices)
+                bottom = Mathf.Min(bottom, (rotation * Vector3.Scale(vertex, scale)).y);
+            position.y = support.point.y - bottom + .002f;
+        }
+        body.linearVelocity = Vector3.zero;
+        body.angularVelocity = Vector3.zero;
+        body.position = position;
+        body.rotation = rotation;
+        body.transform.SetPositionAndRotation(position, rotation);
+        body.Sleep();
+        return true;
     }
 
     private void UpdateLocalThrow()
@@ -464,6 +541,8 @@ public class NetworkDice : NetworkDraggable, IDice
 
         if (IsSettled(_localThrowBody) || elapsed >= MaxThrowDuration)
         {
+            // The final pose is sent once the host has opened this throw's pose stream.
+            if (_heldInSheet.Value != 0) return;
             Vector3 position = _localThrowBody.position;
             Quaternion rotation = _localThrowBody.rotation;
             _localThrowBody.isKinematic = true;
@@ -548,51 +627,60 @@ public class NetworkDice : NetworkDraggable, IDice
         networkTransform.Teleport(transform.position, transform.rotation, transform.localScale);
         if (NetworkManager.ConnectedClients.ContainsKey(thrower))
             CompletePhysicalThrowRpc(_remoteThrowGesture, NetworkManager.NetworkTickSystem.ServerTime.Tick,
-                transform.position, RpcTarget.Single(thrower, RpcTargetUse.Temp));
+                transform.position, transform.rotation, RpcTarget.Single(thrower, RpcTargetUse.Temp));
         DetermineResult();
     }
 
     [Rpc(SendTo.SpecifiedInParams)]
-    private void CompletePhysicalThrowRpc(int gesture, int tick, Vector3 position, RpcParams rpcParams = default) =>
-        DragPreview.CompletePhysicalThrow(gesture, tick, position);
+    private void CompletePhysicalThrowRpc(int gesture, int tick, Vector3 position, Quaternion rotation, RpcParams rpcParams = default) =>
+        DragPreview.CompletePhysicalThrow(gesture, tick, position, rotation);
 
     private void LateUpdate() =>
         DiceLabelSetup.UpdateBackFaceVisibility(_faceRenderers, _faces, DisplayTransform, _cam);
+
+    // Sent after both reliable drag finishes. Bind the exact two leases, never a time window.
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+    public void PairPercentileRpc(int tensGesture, ulong unitsId, int unitsGesture, RpcParams rpc = default)
+    {
+        ulong sender = rpc.Receive.SenderClientId;
+        if (DieType != DieType.d100 || !CanPair(sender, tensGesture) ||
+            !NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(unitsId, out var obj) ||
+            !obj.TryGetComponent<NetworkDice>(out var units) || units.DieType != DieType.d10 ||
+            !units.CanPair(sender, unitsGesture)) return;
+        _percentilePartner = units;
+        units._percentilePartner = this;
+    }
+
+    private bool CanPair(ulong sender, int gesture) =>
+        IsRolling && !_lssRoll && !_percentilePartner && _lastThrower == sender &&
+        FinishingDragClient == sender && FinishingDragGesture == gesture;
+
+    private void PublishResult()
+    {
+        var other = _percentilePartner;
+        string nickname = PlayerColors.GetNickname(_lastThrower);
+        if (!other)
+        {
+            BroadcastResultClientRpc(DieType.ToString(), Result, _lastThrower, nickname);
+            return;
+        }
+        if (!other.HasResult) return;
+        _percentilePartner = other._percentilePartner = null;
+        int tens = DieType == DieType.d100 ? Result : other.Result;
+        int units = DieType == DieType.d10 ? Result : other.Result;
+        BroadcastResultClientRpc("d100", DiceLabelSetup.Percentile(tens, units), _lastThrower, nickname);
+    }
 
     private void DetermineResult()
     {
         if (_faces == null || _faces.Length == 0) return;
 
-        int bestIndex = 0;
-
-        if (DieType == DieType.d4)
-        {
-            // d4: результат на грани, лежащей на столе (нормаль вниз)
-            float lowestDot = float.MaxValue;
-            for (int i = 0; i < _faces.Length; i++)
-            {
-                Vector3 worldNormal = transform.TransformDirection(_faces[i].normal);
-                float dot = Vector3.Dot(worldNormal, Vector3.up);
-                if (dot < lowestDot) { lowestDot = dot; bestIndex = i; }
-            }
-        }
-        else
-        {
-            float bestDot = float.MinValue;
-            for (int i = 0; i < _faces.Length; i++)
-            {
-                Vector3 worldNormal = transform.TransformDirection(_faces[i].normal);
-                float dot = Vector3.Dot(worldNormal, Vector3.up);
-                if (dot > bestDot) { bestDot = dot; bestIndex = i; }
-            }
-        }
-
-        Result = _faces[bestIndex].value;
+        Result = DiceLabelSetup.ReadResult(DieType, _faces, transform.rotation);
         HasResult = true;
         IsRolling = false;
 
-        string nickname = PlayerColors.GetNickname(_lastThrower);
-        BroadcastResultClientRpc(DieType.ToString(), Result, _lastThrower, nickname);
+        if (!_lssRoll) PublishResult();
+        _lssRoll = false;
         OnResultReady?.Invoke(this);
     }
 
@@ -601,15 +689,5 @@ public class NetworkDice : NetworkDraggable, IDice
     {
         Debug.Log($"[Dice] Player {throwerId} ({ownerNickname}) rolled {dieType}: {result}");
         DiceUI.Instance?.ShowResult(dieType, result, throwerId, ownerNickname);
-    }
-
-    private static string FormatFaceValue(DieType type, int value)
-    {
-        return type switch
-        {
-            DieType.d100 when value == 0 => "00",
-            DieType.d100 => value.ToString(),
-            _ => value.ToString(),
-        };
     }
 }

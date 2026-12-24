@@ -18,7 +18,8 @@ public static class SceneFileStore
     private static string _currentMapAssetId;
     private static CampaignDefinition _campaign;
     private static bool _campaignDirty;
-    private static PlayerMovementPolicy _sessionMovementPolicy = PlayerMovementPolicy.Step;
+    private const PlayerMovementPolicy DefaultSessionMovementPolicy = PlayerMovementPolicy.Free;
+    private static PlayerMovementPolicy _sessionMovementPolicy = DefaultSessionMovementPolicy;
     private static CampaignDefinition _previousSession;
     public static bool HasPreviousSession => _previousSession != null;
 
@@ -29,7 +30,7 @@ public static class SceneFileStore
         if (_campaign != null) _previousSession = _campaign;
         _campaign = null; _campaignDirty = false; _lastSavedState = null;
         _currentSceneId = Guid.NewGuid().ToString("N"); _currentMapAssetId = null;
-        _sessionMovementPolicy = PlayerMovementPolicy.Step;
+        _sessionMovementPolicy = DefaultSessionMovementPolicy;
         PublicReferenceLibrary.InvalidatePublishedLibrary();
         DmPanelUI.Instance?.ResetLibraryDraftsAfterLoad();
     }

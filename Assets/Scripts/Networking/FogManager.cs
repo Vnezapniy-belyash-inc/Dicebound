@@ -74,7 +74,9 @@ public sealed class FogManager : MonoBehaviour
     {
         _network = manager; _received = -1; _revision = 0; _hasState = manager.IsServer;
         _encodedState = null; _publishPending = false; _nextPublish = 0;
-        Enabled = true; Preview = false; PreviewSourceId = null; PreviewTestSource = false; _dirty = true;
+        // Clients keep the fog until they receive the host's state.
+        Enabled = !manager.IsServer;
+        Preview = false; PreviewSourceId = null; PreviewTestSource = false; _dirty = true;
         manager.CustomMessagingManager.RegisterNamedMessageHandler(StateMessage, Receive);
         manager.CustomMessagingManager.RegisterNamedMessageHandler(RequestMessage, ReceiveRequest);
         manager.CustomMessagingManager.RegisterNamedMessageHandler(AckMessage, ReceiveAck);

@@ -57,6 +57,7 @@ public class PlayerRegistry : MonoBehaviour
         }
 
         Instance = this;
+        gameObject.AddComponent<LssPlayerNetwork>();
     }
 
     private void Start()

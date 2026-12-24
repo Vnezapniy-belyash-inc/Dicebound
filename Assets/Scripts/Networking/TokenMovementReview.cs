@@ -3,7 +3,7 @@ using UnityEngine;
 
 public partial class TokenController
 {
-    private readonly NetworkVariable<int> _netMovementPolicy = new((int)PlayerMovementPolicy.Step);
+    private readonly NetworkVariable<int> _netMovementPolicy = new((int)PlayerMovementPolicy.Free);
     private bool _movementPending;
     private int _movementRequestId;
     private ulong _movementClient;
@@ -75,7 +75,7 @@ public partial class TokenController
         _movementRequestId++;
         _movementPending = true;
         RestorePosition(_movementFrom);
-        MovementPromptRpc(_movementRequestId, policy == PlayerMovementPolicy.Approval,
+        MovementPromptRpc(_movementRequestId, policy == PlayerMovementPolicy.Approval, 1,
             RpcTarget.Single(client, RpcTargetUse.Temp));
         return true;
     }
@@ -98,8 +98,8 @@ public partial class TokenController
         DiceUI.Instance?.ShowToolNotice(message, TableNoticeKind.Warning);
 
     [Rpc(SendTo.SpecifiedInParams)]
-    private void MovementPromptRpc(int request, bool approval, RpcParams rpcParams = default) =>
-        MovementReviewUI.Show(this, request, approval);
+    private void MovementPromptRpc(int request, bool approval, int members, RpcParams rpcParams = default) =>
+        MovementReviewUI.Show(this, request, approval, members);
 
     public void AnswerMovement(int request, bool accept)
     {
@@ -113,6 +113,11 @@ public partial class TokenController
         if (!_movementPending || request != _movementRequestId) return;
         bool master = NetworkPermissions.IsHostClient(sender);
         if (!master && (sender != _movementClient || accept && _movementPolicy == PlayerMovementPolicy.Approval)) return;
+        if (_formationRequest != null)
+        {
+            AnswerFormationMove(accept);
+            return;
+        }
         bool valid = Time.unscaledTimeAsDouble < _movementDeadline && CanClientStartDrag(_movementClient)
             && !IsLocalDragActiveAny() && (CommittedPosition - _movementFrom).sqrMagnitude < 0.0001f;
         // Changing the policy invalidates old authorizations.
@@ -140,6 +145,11 @@ public partial class TokenController
         if (IsSpawned && IsServer && _netMovementPolicy.Value != (int)SceneFileStore.MovementPolicy)
             _netMovementPolicy.Value = (int)SceneFileStore.MovementPolicy;
         if (!IsServer || !_movementPending) return;
+        if (_formationRequest != null && !ValidateFormation(_formationRequest, FindAnyObjectByType<GridManager>(), true, out _, checkRoute: false))
+        {
+            ClearMovementRequest("Перемещение группы устарело. Повторите попытку.");
+            return;
+        }
         if (Time.unscaledTimeAsDouble >= _movementDeadline || !NetworkManager.ConnectedClients.ContainsKey(_movementClient)
             || !CanClientStartDrag(_movementClient) || SceneFileStore.MovementPolicy != _movementPolicy
             || (CommittedPosition - _movementFrom).sqrMagnitude > 0.0001f)
@@ -150,6 +160,7 @@ public partial class TokenController
     {
         if (!_movementPending) return;
         _movementPending = false;
+        _formationRequest = null;
         if (IsSpawned && NetworkManager.ConnectedClients.ContainsKey(_movementClient))
             MovementResultRpc(_movementRequestId, message, RpcTarget.Single(_movementClient, RpcTargetUse.Temp));
     }

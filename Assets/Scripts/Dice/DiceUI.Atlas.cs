@@ -17,22 +17,25 @@ public partial class DiceUI
     private Text _nativeTokenSummary;
     private bool _nativeBuiltRole, _nativeHost, _nativeMenuOpen=true, _nativeInitCollapsed;
     private bool _nativePreparation;
-    private bool _nativeDiceOpen;
+    private bool _characterExpanded;
     private int _nativeTool, _nativeShape=1;
     private string _nativeInitKey, _nativeSceneKey;
     private float _nativeRefreshAt;
     private string _nativeDrawerKind;
     private Button[] _nativeEffects;
     private Button _nativeSceneButton, _nativePeopleButton, _nativeMenuButton, _nativeSettingsButton;
+    private Button _nativeCharacterSheetButton;
     private Button _nativeShowInitiative, _nativeInitiativeToggle, _nativeFogToggle;
     private Image _nativeFogLamp;
     private RectTransform _nativeReferenceList;
     private InputField _nativeReferenceSearch;
     private string _nativeReferenceKey;
     public bool AtlasInterfaceActive => _nativeRoot != null;
+    internal float SheetPanelTop => _nativeDrawer != null && _nativeRoot.rect.height > 0
+        ? -_nativeDrawer.anchoredPosition.y / _nativeRoot.rect.height : 0.15f;
     public float AtlasLeft => _nativeHost ? 120 : _nativeMenuOpen ? 256 : 0;
     internal float MapOverlayTopPixels => _nativeToolbar != null && _nativeToolbar.gameObject.activeInHierarchy
-        ? -_nativeDrawer.anchoredPosition.y * _canvas.scaleFactor : SessionHeaderPixelHeight + 10;
+        ? (_nativeHeader.rect.height + 76 + LayoutUtility.GetPreferredHeight(_nativeToolbar)) * _canvas.scaleFactor : SessionHeaderPixelHeight + 10;
 
     private void BuildAtlasNativeUi()
     {
@@ -65,6 +68,10 @@ public partial class DiceUI
         _nativePeopleButton = AtlasUi.Button(_nativeHeader, "Участники", NativeOpenPeople, dark: true, icon: "users-round");
         _nativeMenuButton = AtlasUi.Button(_nativeHeader, "Меню", () => { _nativeMenuOpen = !_nativeMenuOpen; NativeLayout(); },
             dark: true, icon: "fa-solid--tools");
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN || UNITY_WEBGL
+        _nativeCharacterSheetButton = AtlasUi.Button(_nativeHeader, "Лист персонажа",
+            () => CharacterSheetUI.Instance?.OpenDiceboundSheet(), dark: true, icon: "sheet");
+#endif
         _nativeSettingsButton = AtlasUi.Button(_nativeHeader, "", NativeOpenSettings, dark: true, icon: "settings");
         _nativeSettingsButton.name = "SessionSettings";
         if (_nativeSettingsButton.transform.Find("Icon") is RectTransform gear)
@@ -77,6 +84,11 @@ public partial class DiceUI
         var railContent=AtlasUi.Scroll(_nativeRail,"Sections",out var railScroll,8);railScroll.GetComponent<Image>().color=AtlasUi.Forest;AtlasUi.Fill((RectTransform)railScroll.transform);
         AtlasUi.Text(railContent,"МАСТЕР",11,AtlasUi.Light,height:25);
         AtlasUi.NavButton(railContent,"Стол",()=>{NativePreparePanel();NativeLayout();},"table");
+        AtlasUi.NavButton(railContent, "Мастерская\nкампании", () =>
+        {
+            NativePreparePanel();
+            DmPanelUI.Instance?.OpenAtlasPage(0);
+        }, "menu");
         AtlasUi.NavButton(railContent,"Сцены",NativeOpenScenes,"scenes");
         AtlasUi.NavButton(railContent,"Токены",()=>NativeOpenTokens(),"user");
         AtlasUi.NavButton(railContent,"Библиотека",()=>NativeOpenLibrary(),"book");
@@ -99,23 +111,19 @@ public partial class DiceUI
 
         _nativeDrawerContent=AtlasUi.Scroll(_nativeRoot,"ContextPanel",out var drawerScroll,18);
         _nativeDrawer=(RectTransform)drawerScroll.transform;_nativeDrawer.gameObject.SetActive(false);
-        var dice=AtlasUi.Row(_nativeRoot,"DiceTray",46,4);VttUiSkin.Surface(dice.gameObject.AddComponent<Image>(),AtlasUi.Forest,8,false);var diceLayout=dice.GetComponent<HorizontalLayoutGroup>();diceLayout.padding=new RectOffset(6,6,4,4);diceLayout.childForceExpandWidth=false;_bottomPanelGO=dice.gameObject;
-        foreach(DieType type in new[]{DieType.d4,DieType.d6,DieType.d8,DieType.d10,DieType.d12,DieType.d20,DieType.d100}){
-            var captured=type;AtlasUi.CompactDie(dice,type,()=>SpawnDie(captured));
-        }
-        var clearDice=AtlasUi.Button(dice,"Очистить",ConfirmDiceClear,height:38,dark:true);AtlasUi.Width(clearDice,94);
         BuildSessionFeed();
+        BuildDiceTray();
         BuildAtlasConfirmation();
         BuildTableNotice();
         var board=Application.isPlaying?GameObject.Find("GameBoard"):null;if(board!=null&&board.TryGetComponent<Renderer>(out var renderer)){var material=renderer.material;if(material.HasProperty("_BaseMap"))material.SetTexture("_BaseMap",null);if(material.HasProperty("_MainTex"))material.SetTexture("_MainTex",null);if(material.HasProperty("_DetailAlbedoMap"))material.SetTexture("_DetailAlbedoMap",null);material.DisableKeyword("_DETAIL_MULX2");material.DisableKeyword("_DETAIL_SCALED");material.color=new Color(.78f,.81f,.71f);if(material.HasProperty("_BaseColor"))material.SetColor("_BaseColor",new Color(.78f,.81f,.71f));}
-        _nativeRoot.gameObject.SetActive(false);_logPanelGO.SetActive(false);_bottomPanelGO.SetActive(false);
+        _nativeRoot.gameObject.SetActive(false);_logPanelGO.SetActive(false);
         NativeLayout();
     }
 
     private void NativeBuildPlayerMenu()
     {
         AtlasUi.Clear(_nativePlayerContent);
-        AtlasUi.Text(_nativePlayerContent,LobbyUI.LocalNickname,25,AtlasUi.Light,true,38);
+        AtlasUi.Button(_nativePlayerContent, LobbyUI.LocalNickname, OpenFindCharacter, dark: true, height: 38);
         AtlasUi.Divider(_nativePlayerContent,"IdentityDivider");
         AtlasUi.Text(_nativePlayerContent,"НА КАРТЕ",11,AtlasUi.Light,height:24);
         AtlasUi.Button(_nativePlayerContent,"Создать токен",()=>TokenManager.Instance?.RequestSpawnToken(),dark:true,height:42,icon:"tokens");
@@ -127,11 +135,9 @@ public partial class DiceUI
             if(_nativeTool==mode&&mode!=0)NativePopulateOptions(options,mode);
         }
         AtlasUi.Text(_nativePlayerContent,"ЗА СТОЛОМ",11,AtlasUi.Light,height:25);
-#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
-        AtlasUi.Button(_nativePlayerContent,"Мой персонаж",NativeCharacter,dark:true,icon:"sheet");
+#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN || UNITY_WEBGL
+        BuildCharacterMenu(_nativePlayerContent);
 #endif
-        AtlasUi.Button(_nativePlayerContent,"Кубики",()=>{_nativeDiceOpen=!_nativeDiceOpen;NativeBuildPlayerMenu();},dark:true,icon:"dice");
-        if(_nativeDiceOpen){var grid=AtlasUi.Node(_nativePlayerContent,"PlayerDice");var layout=grid.gameObject.AddComponent<GridLayoutGroup>();layout.constraint=GridLayoutGroup.Constraint.FixedColumnCount;layout.constraintCount=4;layout.cellSize=new Vector2(50,50);layout.spacing=new Vector2(6,8);AtlasUi.Height(grid,108);foreach(DieType type in new[]{DieType.d4,DieType.d6,DieType.d8,DieType.d10,DieType.d12,DieType.d20,DieType.d100}){var captured=type;AtlasUi.DiceButton(grid,type,()=>SpawnDie(captured),true);}AtlasUi.Button(_nativePlayerContent,"Убрать мои кубики…",ConfirmDiceClear,dark:true,height:32);}
         _playerUnread = BuildUnreadBadge(AtlasUi.Button(_nativePlayerContent,"Журнал и чат",NativeToggleJournal,dark:true,icon:"journal"));
         RefreshUnreadBadge();
         AtlasUi.Button(_nativePlayerContent,"Справочник",()=>NativeOpenLibrary(),dark:true,icon:"library");
@@ -253,11 +259,12 @@ public partial class DiceUI
         _nativeShowInitiative.gameObject.SetActive(!_nativeHost && _nativeInitCollapsed);
         PlaceHeaderRight(_nativeShowInitiative, 12, headerHeight + 10, 174);
         _nativeToolbar.gameObject.SetActive(_nativeHost);_nativeToolbar.anchorMin=new Vector2(0,1);_nativeToolbar.anchorMax=Vector2.one;_nativeToolbar.pivot=new Vector2(0,1);_nativeToolbar.offsetMin=new Vector2(left+12,-headerHeight-64);_nativeToolbar.offsetMax=new Vector2(-12,-headerHeight-64);
-        var dice=(RectTransform)_bottomPanelGO.transform;dice.anchorMin=dice.anchorMax=Vector2.zero;dice.pivot=Vector2.zero;dice.anchoredPosition=new Vector2(left+16,16);dice.sizeDelta=new Vector2(470,46);
+        LayoutDiceTray(left);
         float rightPanelTop = headerHeight + (_nativeHost ? 76 + LayoutUtility.GetPreferredHeight(_nativeToolbar)
             : _nativeInitCollapsed ? 58 : 68);
         LayoutSessionFeed(rightPanelTop);
-        _nativeDrawer.anchorMin=_nativeDrawer.anchorMax=new Vector2(1,1);_nativeDrawer.pivot=new Vector2(1,1);float drawerTop=headerHeight+(_nativeHost?76+LayoutUtility.GetPreferredHeight(_nativeToolbar):71);_nativeDrawer.anchoredPosition=new Vector2(-12,-drawerTop);_nativeDrawer.sizeDelta=new Vector2(386,Mathf.Max(120,Mathf.Min(LayoutUtility.GetPreferredHeight(_nativeDrawerContent)+8,Mathf.Min(620,_nativeRoot.rect.height-drawerTop-65))));
+        _nativeDrawer.anchorMin=_nativeDrawer.anchorMax=new Vector2(1,1);_nativeDrawer.pivot=new Vector2(1,1);float drawerTop=headerHeight+(_nativeHost?76+LayoutUtility.GetPreferredHeight(_nativeToolbar):71);_nativeDrawer.anchoredPosition=new Vector2(-12,-drawerTop);_nativeDrawer.sizeDelta=new Vector2(Mathf.Min(_nativeHost && _nativeToken == null ? 386 : 430, Mathf.Max(0, _nativeRoot.rect.width-left-24)),Mathf.Clamp(LayoutUtility.GetPreferredHeight(_nativeDrawerContent)+8,0,Mathf.Max(0,_nativeRoot.rect.height-drawerTop-16)));
+        LayoutQuickToken(drawerTop);
         LayoutTableNotice(left);
         if(_nativeSceneList!=null){_nativeSceneList.gameObject.SetActive(_nativePreparation&&_nativeHost);_nativeSceneList.anchorMin=_nativeSceneList.anchorMax=new Vector2(1,1);_nativeSceneList.pivot=new Vector2(1,1);_nativeSceneList.anchoredPosition=_nativeDrawer.anchoredPosition;_nativeSceneList.sizeDelta=new Vector2(386,Mathf.Max(120,Mathf.Min(LayoutUtility.GetPreferredHeight(_nativeSceneListContent)+8,_nativeRoot.rect.height-drawerTop-65)));}
     }
@@ -267,7 +274,13 @@ public partial class DiceUI
         float width = _nativeRoot.rect.width;
         const float sceneX = 370f;
         const float minimumSceneWidth = 140f;
-        float controlsWidth = _nativeHost ? 202f : 304f;
+        const float gap = 8f;
+        const float characterSheetWidth = 180f;
+        const float peopleWidth = 132f;
+        bool showCharacterSheet = !_nativeHost && _nativeCharacterSheetButton != null;
+        float peopleRight = _nativeHost ? 62f : 164f;
+        if (showCharacterSheet) peopleRight += characterSheetWidth + gap;
+        float controlsWidth = peopleRight + peopleWidth + gap;
         bool wrap = width < sceneX + minimumSceneWidth + controlsWidth;
         float height = wrap ? 96f : 56f;
         _nativeHeader.anchorMin = new Vector2(0, 1);
@@ -283,7 +296,11 @@ public partial class DiceUI
         PlaceHeaderRight(_nativeSettingsButton, 16, y, 38);
         _nativeMenuButton.gameObject.SetActive(!_nativeHost);
         if (!_nativeHost) PlaceHeaderRight(_nativeMenuButton, 62, y, 94);
-        PlaceHeaderRight(_nativePeopleButton, _nativeHost ? 62f : 164f, y, 132);
+        if (_nativeCharacterSheetButton != null)
+            _nativeCharacterSheetButton.gameObject.SetActive(showCharacterSheet);
+        if (showCharacterSheet)
+            PlaceHeaderRight(_nativeCharacterSheetButton, 164f, y, characterSheetWidth);
+        PlaceHeaderRight(_nativePeopleButton, peopleRight, y, peopleWidth);
         return height;
     }
 
@@ -309,14 +326,18 @@ public partial class DiceUI
         if(_nativeRoot==null||!_nativeRoot.gameObject.activeInHierarchy)return;
         bool host=IsLocalHost();if(!_nativeBuiltRole||host!=_nativeHost){_nativeHost=host;_nativeBuiltRole=true;NativeBuildPlayerMenu();NativeLayout();}
         NativeLayout();
+        UpdateDiceTray();
         RefreshTableNotice();
+        UpdateCharacterDirection();
+        RefreshQuickTokenDrafts();
         UpdateFeedReadState();
         UpdateFeedScroll();
         if(GameplayInputGate.LastToolExitFrame!=Time.frameCount&&!GameplayInputGate.IsTextInputFocused&&Keyboard.current?.escapeKey.wasPressedThisFrame==true&&!IsConfirmationOpen&&!GameplayInputGate.IsModalOpen){
             if(_nativeTool!=0){NativeSelectTool(0);GameplayInputGate.MarkToolExit();}
-            else AtlasCloseContext();
+            else if (CharacterSheetUI.Instance?.IsNativeSheetOpen == true) CharacterSheetUI.Instance.ToggleSheet();
+            else if (DmPanelUI.Instance?.IsOpen != true) AtlasCloseContext();
         }
-        if(IsConfirmationOpen&&Keyboard.current?.escapeKey.wasPressedThisFrame==true&&!GameplayInputGate.IsTextInputFocused){_confirmPanel.SetActive(false);GameplayInputGate.MarkToolExit();}
+        if(IsConfirmationOpen&&GameplayInputGate.LastToolExitFrame!=Time.frameCount&&Keyboard.current?.escapeKey.wasPressedThisFrame==true&&!GameplayInputGate.IsTextInputFocused){_confirmPanel.SetActive(false);GameplayInputGate.MarkToolExit();}
         if(Time.unscaledTime<_nativeRefreshAt)return;_nativeRefreshAt=Time.unscaledTime+.15f;
         _nativeSession.text=SceneFileStore.ActiveSceneLabel+(_nativeHost?" ▾":"");
         _nativeStatus.text=(_nativeHost?"Мастер":"Игрок")+" · "+ParticipantCountLabel(PlayerColors.GetAllPlayers().Count);
@@ -337,7 +358,7 @@ public partial class DiceUI
         var card=AtlasUi.Column(modal,"Dialog",28,16);VttUiSkin.Surface(card.gameObject.AddComponent<Image>(),AtlasUi.Paper,12,false);
         card.anchorMin=card.anchorMax=new Vector2(.5f,.5f);card.pivot=new Vector2(.5f,.5f);card.sizeDelta=new Vector2(520,300);
         _confirmTitle=AtlasUi.Text(card,"Подтверждение",26,title:true,height:44);_confirmBody=AtlasUi.Text(card,"",16,height:110);
-        var actions=AtlasUi.Row(card,"Actions",40);actions.GetComponent<HorizontalLayoutGroup>().childForceExpandWidth=false;var cancel=AtlasUi.Button(actions,"Отмена",()=>_confirmPanel.SetActive(false),height:40);AtlasUi.Width(cancel,120);var spacer=AtlasUi.Node(actions,"Spacer");spacer.gameObject.AddComponent<LayoutElement>().flexibleWidth=1;_confirmAccept=AtlasUi.Button(actions,"Подтвердить",null,true,height:40);AtlasUi.Width(_confirmAccept,210);
+        var actions=AtlasUi.Row(card,"Actions",40);actions.GetComponent<HorizontalLayoutGroup>().childForceExpandWidth=false;_confirmCancel=AtlasUi.Button(actions,"Отмена",()=>_confirmPanel.SetActive(false),height:40);AtlasUi.Width(_confirmCancel,120);var spacer=AtlasUi.Node(actions,"Spacer");spacer.gameObject.AddComponent<LayoutElement>().flexibleWidth=1;_confirmAccept=AtlasUi.Button(actions,"Подтвердить",null,true,height:40);AtlasUi.Width(_confirmAccept,210);
         modal.gameObject.AddComponent<UiModalScope>();_confirmPanel.SetActive(false);
     }
 
@@ -375,8 +396,154 @@ public partial class DiceUI
         UpdateFeedReadState();
     }
 
-    private void NativeCloseDrawer(){if(_nativeDrawer!=null)_nativeDrawer.gameObject.SetActive(false);_nativeToken=null;_nativeDrawerKind=null;PublicReferenceLibrary.CloseAtlas();GameplayInputGate.MarkToolExit();}
-    private void NativeCharacter() => CharacterSheetUI.Instance?.ToggleSheet();
+    private void NativeCloseDrawer(){StoreQuickTokenScroll();if(_nativeDrawer!=null)_nativeDrawer.gameObject.SetActive(false);_nativeToken=null;_nativeDrawerKind=null;PublicReferenceLibrary.CloseAtlas();GameplayInputGate.MarkToolExit();}
+    private TokenController _locatedCharacter;
+    private Button _returnToView;
+    private Camera _previousCamera;
+    private Vector3 _previousCameraPosition;
+    private float _previousZoom;
+    private int _locateScene = int.MinValue;
+    private float _directionDeadline;
+    private Text _characterDirection;
+
+    private static bool CanLocateCharacter(TokenController token) =>
+        token != null && token.IsSpawned && token.IsSpawner && token.IsVisibleToLocalPlayer;
+
+    private void OpenFindCharacter()
+    {
+        NativeDrawer("Найти своего персонажа", "locate-character");
+        var tokens = UnityEngine.Object.FindObjectsByType<TokenController>(FindObjectsInactive.Exclude)
+            .Where(CanLocateCharacter).OrderBy(token => token.TokenName).ThenBy(token => token.NetworkObjectId).ToArray();
+        if (tokens.Length == 0) AtlasUi.Paragraph(_nativeDrawerContent, "На этой сцене нет вашего доступного персонажа.");
+        foreach (var token in tokens)
+        {
+            var choice = AtlasUi.Button(_nativeDrawerContent, token.TokenName, () => LocateCharacter(token));
+            TokenListHover.Bind(choice.gameObject, token.SceneId);
+        }
+
+        _returnToView = AtlasUi.Button(_nativeDrawerContent, "Вернуть прежний вид", ReturnToCharacterView);
+        _returnToView.interactable = _previousCamera != null;
+        if (tokens.Length == 1) LocateCharacter(tokens[0]);
+    }
+
+    private void LocateCharacter(TokenController token)
+    {
+        var camera = Camera.main;
+        if (camera == null || !CanLocateCharacter(token)) return;
+        if (_locateScene == TokenController.FormationSceneVersion && _locatedCharacter == token)
+        {
+            var target = token.CommittedPosition;
+            var plane = new Plane(Vector3.up, target);
+            Ray center = camera.ViewportPointToRay(new Vector3(.5f, .5f));
+            if (plane.Raycast(center, out float distance))
+            {
+                if (_previousCamera == null)
+                {
+                    _previousCamera = camera;
+                    _previousCameraPosition = camera.transform.position;
+                    _previousZoom = camera.orthographicSize;
+                }
+                camera.transform.position += target - center.GetPoint(distance);
+            }
+        }
+        else if (_locatedCharacter != null) _locatedCharacter.ShowLocateOutline(0);
+        _locateScene = TokenController.FormationSceneVersion;
+        _locatedCharacter = token;
+        _directionDeadline = Time.unscaledTime + 4f;
+        token.ShowLocateOutline(4f);
+    }
+
+    private void ReturnToCharacterView()
+    {
+        if (_previousCamera == null || _locateScene != TokenController.FormationSceneVersion) return;
+        _previousCamera.transform.position = _previousCameraPosition;
+        _previousCamera.orthographicSize = _previousZoom;
+        _previousCamera = null;
+        if (_locatedCharacter != null) _locatedCharacter.ShowLocateOutline(0);
+        _locatedCharacter = null;
+    }
+
+    private void UpdateCharacterDirection()
+    {
+        if (_locateScene != TokenController.FormationSceneVersion)
+        {
+            if (_locatedCharacter != null) _locatedCharacter.ShowLocateOutline(0);
+            _locatedCharacter = null;
+            _previousCamera = null;
+        }
+        if (!CanLocateCharacter(_locatedCharacter))
+        {
+            if (_locatedCharacter != null) _locatedCharacter.ShowLocateOutline(0);
+            _locatedCharacter = null;
+        }
+        if (_returnToView != null) _returnToView.interactable = _previousCamera != null;
+
+        var camera = Camera.main;
+        bool active = _locatedCharacter != null && camera != null && Time.unscaledTime < _directionDeadline &&
+            GameplayInputGate.AllowsImGuiOverlays;
+        Vector3 point = active ? camera.WorldToViewportPoint(_locatedCharacter.CommittedPosition) : Vector3.zero;
+        bool onScreen = point.z > 0 && point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1;
+        if (!active || onScreen)
+        {
+            if (_characterDirection != null) _characterDirection.transform.parent.gameObject.SetActive(false);
+            return;
+        }
+        if (_characterDirection == null)
+        {
+            var panel = AtlasUi.Panel(_nativeRoot, "CharacterDirection", AtlasUi.Paper);
+            panel.GetComponent<Image>().raycastTarget = false;
+            _characterDirection = AtlasUi.Text(panel, "", 16);
+            _characterDirection.alignment = TextAnchor.MiddleCenter;
+            AtlasUi.Fill(_characterDirection.rectTransform, 8, 3, 8, 3);
+        }
+
+        var direction = new Vector2(point.x - .5f, point.y - .5f);
+        if (point.z < 0) direction = -direction;
+        var edge = direction / Mathf.Max(.5f, Mathf.Abs(direction.x), Mathf.Abs(direction.y)) * .5f;
+        var panelRect = (RectTransform)_characterDirection.transform.parent;
+        AtlasUi.Place(panelRect, Mathf.Lerp(AtlasLeft + 12, _nativeRoot.rect.width - 172, edge.x + .5f),
+            Mathf.Lerp(_nativeRoot.rect.height - 65, 122, edge.y + .5f), 160, 38);
+        string arrow = Mathf.Abs(direction.x) > Mathf.Abs(direction.y)
+            ? (direction.x > 0 ? "→" : "←") : (direction.y > 0 ? "↑" : "↓");
+        _characterDirection.text = _locatedCharacter.TokenName + " " + arrow;
+        panelRect.gameObject.SetActive(true);
+    }
+
+    private void BuildCharacterMenu(Transform parent)
+    {
+        var header = AtlasUi.Button(parent, "Мой персонаж", null, dark: true, icon: "sheet");
+        var options = AtlasUi.Column(parent, "CharacterOptions", 6, 4);
+        var background = options.gameObject.AddComponent<Image>();
+        background.color = new Color(.055f, .17f, .14f, .3f);
+        background.raycastTarget = false;
+        AtlasUi.Button(options, "Открыть лист персонажа LSS",
+            () => CharacterSheetUI.Instance?.SetSheetVisible(true), dark: true, height: 50);
+        AtlasUi.Button(options, "Открыть лист персонажа Dicebound",
+            () => CharacterSheetUI.Instance?.OpenDiceboundSheet(), dark: true, height: 50);
+        AtlasUi.Button(options, "Привязать персонажа к токену",
+            () => CharacterSheetUI.Instance?.LinkToken(null), dark: true, height: 50);
+
+        void Refresh()
+        {
+            options.gameObject.SetActive(_characterExpanded);
+            AtlasUi.Select(header, _characterExpanded, true);
+        }
+        header.onClick.AddListener(() =>
+        {
+            _characterExpanded = !_characterExpanded;
+            Refresh();
+            if (!_characterExpanded || parent is not RectTransform content) return;
+            var scroll = content.GetComponentInParent<ScrollRect>();
+            if (scroll == null) return;
+            LayoutRebuilder.ForceRebuildLayoutImmediate(content);
+            float bottom = -options.anchoredPosition.y + options.rect.height * options.pivot.y + 8;
+            float offset = Mathf.Max(content.anchoredPosition.y, bottom - scroll.viewport.rect.height);
+            scroll.StopMovement();
+            content.anchoredPosition = new Vector2(content.anchoredPosition.x, offset);
+        });
+        Refresh();
+    }
+
     private void NativeOpenPeople(){if(NativeToggleOff("people"))return;NativeDrawer("Участники","people");foreach(var player in PlayerColors.GetAllPlayers())AtlasUi.Text(_nativeDrawerContent,player.Value,17,height:36);if(_nativeHost)AtlasUi.Button(_nativeDrawerContent,"Права игроков",()=>DmPanelUI.Instance?.OpenAtlasPage(1));}
     private void NativeOpenLibrary(){if(_nativeHost){bool open=DmPanelUI.Instance?.IsAtlasPageOpen(6)==true;NativePreparePanel();if(!open)DmPanelUI.Instance?.OpenAtlasPage(6);}else{if(NativeToggleOff("public-library"))return;PublicReferenceLibrary.OpenAtlas();}}
     private void NativeOpenTokens(bool create=false)
@@ -390,13 +557,26 @@ public partial class DiceUI
             var fields=AtlasUi.Row(_nativeDrawerContent,"CreationStats",68);
             var armor=AtlasUi.Column(fields,"Armor",0,3);AtlasUi.Text(armor,"КД (класс доспеха)",13,height:22);var ac=AtlasUi.Input(armor,"10",height:40);ac.contentType=InputField.ContentType.IntegerNumber;
             var health=AtlasUi.Column(fields,"Health",0,3);AtlasUi.Text(health,"ХП (hit points)",13,height:22);var hp=AtlasUi.Input(health,"0",height:40);hp.contentType=InputField.ContentType.IntegerNumber;
+            bool hidden = false;
+            Button visibility = null;
+            visibility = AtlasUi.Button(_nativeDrawerContent, "Скрыть от игроков · нет", () =>
+            {
+                hidden = !hidden;
+                visibility.GetComponentInChildren<Text>().text = $"Скрыть от игроков · {(hidden ? "да" : "нет")}";
+                AtlasUi.Select(visibility, hidden);
+            });
             AtlasUi.Button(_nativeDrawerContent,"+ Создать токен",()=>{
                 if(!int.TryParse(ac.text,out int armorClass)||!int.TryParse(hp.text,out int hitPoints)||armorClass<0||armorClass>999||hitPoints<0||hitPoints>999999){ShowToolNotice("КД: 0–999; ХП: 0–999999.", TableNoticeKind.Warning);return;}
-                var token=TokenManager.Instance?.CreateTokenWithStatsAsHost(name.text,false,armorClass,hitPoints);if(token!=null){ShowToolNotice("Создан: "+token.TokenName, TableNoticeKind.Success);NativeOpenTokens(true);}
+                var token=TokenManager.Instance?.CreateTokenWithStatsAsHost(name.text,hidden,armorClass,hitPoints);if(token!=null){ShowToolNotice("Создан: "+token.TokenName+(hidden?" · скрыт":""), TableNoticeKind.Success);NativeOpenTokens(true);}
+                else ShowToolNotice("Не удалось создать токен. Проверьте свободное место на карте и повторите.", TableNoticeKind.Error);
             },true);
         }
         AtlasUi.Divider(_nativeDrawerContent);
-        foreach(var t in UnityEngine.Object.FindObjectsByType<TokenController>(FindObjectsInactive.Exclude).Where(t=>t.IsSpawned&&t.IsVisibleToLocalPlayer)){var captured=t;AtlasUi.Button(_nativeDrawerContent,t.TokenName,()=>AtlasInspectToken(captured));}
+        var tokens = UnityEngine.Object.FindObjectsByType<TokenController>(FindObjectsInactive.Exclude)
+            .Where(item => item.IsSpawned && item.IsVisibleToLocalPlayer).ToArray();
+        if (tokens.Length == 0) AtlasUi.Paragraph(_nativeDrawerContent, "На сцене пока нет токенов. Создайте первый в форме выше.");
+        foreach (var token in tokens)
+            TokenListHover.Bind(AtlasUi.Button(_nativeDrawerContent, token.TokenName, () => AtlasInspectToken(token)).gameObject, token.SceneId);
     }
     private void NativeOpenScenes(){bool open=_nativePreparation;NativePreparePanel();_nativePreparation=!open;_nativeSceneKey=null;if(_nativeSceneList==null){var content=AtlasUi.Scroll(_nativeRoot,"ScenesBrowser",out var scroll,16);_nativeSceneList=(RectTransform)scroll.transform;_nativeSceneListContent=content;}_nativeSceneList.gameObject.SetActive(_nativePreparation);NativeRefreshScenes();NativeLayout();}
     private RectTransform _nativeSceneListContent;
@@ -433,7 +613,7 @@ public partial class DiceUI
             scroll.viewport=viewport;scroll.content=content;RectTransform active=null;
             foreach(var e in view){
                 var captured=e;var chip=AtlasUi.Button(content,(e.current?"▶ ":"")+e.initiative+"  "+e.name,()=>{var token=TokenController.FindSceneToken(captured.tokenId);if(token!=null)AtlasInspectToken(token);else tracker.SetVisible(true);},e.current,height:34);
-                chip.name="Participant "+e.id;AtlasUi.Width(chip,150);chip.GetComponentInChildren<Text>().fontSize=13;if(e.current)active=(RectTransform)chip.transform;
+                TokenListHover.Bind(chip.gameObject,e.tokenId);chip.name="Participant "+e.id;AtlasUi.Width(chip,150);chip.GetComponentInChildren<Text>().fontSize=13;if(e.current)active=(RectTransform)chip.transform;
             }
             var track=AtlasUi.Panel(root,"ScrollTrack",new Color(.79f,.72f,.58f,.25f),true);track.anchorMin=Vector2.zero;track.anchorMax=new Vector2(1,0);track.pivot=Vector2.zero;track.sizeDelta=new Vector2(0,3);
             var handle=AtlasUi.Panel(track,"Handle",new Color(.66f,.46f,.27f,.65f),true);AtlasUi.Fill(handle);var bar=track.gameObject.AddComponent<Scrollbar>();bar.handleRect=handle;bar.targetGraphic=handle.GetComponent<Image>();bar.direction=Scrollbar.Direction.LeftToRight;scroll.horizontalScrollbar=bar;scroll.horizontalScrollbarVisibility=ScrollRect.ScrollbarVisibility.AutoHide;
@@ -469,11 +649,14 @@ public partial class DiceUI
     {
         if(token==null||!token.IsSpawned||!token.IsVisibleToLocalPlayer)return;
         NativeDrawer(token.TokenName,"token");_nativeToken=token;
+        var draft = GetTokenDraft(token);
         NativeTokenTabs(token,0);_nativeTokenSummary=AtlasUi.Paragraph(_nativeDrawerContent,token.GetDisplayedTokenInfo(),16);
         if(token.CanEditMasterStats){
-            var data=token.CaptureMasterData();var stats=AtlasUi.Row(_nativeDrawerContent,"HP and AC",44);
-            var hp=AtlasUi.Input(stats,data.currentHp.ToString(),"ХП");var max=AtlasUi.Input(stats,data.maxHp.ToString(),"Максимум");var ac=AtlasUi.Input(stats,data.armorClass.ToString(),"КД");
-            AtlasUi.Button(_nativeDrawerContent,"Применить ХП / КД",()=>{if(int.TryParse(hp.text,out var h)&&int.TryParse(max.text,out var m)&&int.TryParse(ac.text,out var armor)&&h>=0&&m>=h&&m<=999999&&armor>=0&&armor<=999&&token.ServerSetHealth(h,m)&&token.ServerSetArmorClass(armor)){ShowToolNotice("Параметры применены", TableNoticeKind.Success);AtlasInspectToken(token);}else ShowToolNotice("Проверьте ХП, максимум и КД.", TableNoticeKind.Warning);},true);
+            var stats=AtlasUi.Row(_nativeDrawerContent,"HP and AC",44);
+            var hp = TokenDraftInput(stats, draft, 1, "ХП");
+            var max = TokenDraftInput(stats, draft, 2, "Максимум");
+            var ac = TokenDraftInput(stats, draft, 3, "КД");
+            AtlasUi.Button(_nativeDrawerContent,"Применить ХП / КД",()=>{if(int.TryParse(hp.text,out var h)&&int.TryParse(max.text,out var m)&&int.TryParse(ac.text,out var armor)&&h>=0&&m>=h&&m<=999999&&armor>=0&&armor<=999&&token.ServerSetHealth(h,m)&&token.ServerSetArmorClass(armor)){UpdateDraftFields(draft, 1, 3);ShowToolNotice("Параметры применены", TableNoticeKind.Success);AtlasInspectToken(token);}else ShowToolNotice("Проверьте ХП, максимум и КД.", TableNoticeKind.Warning);},true);
             AtlasUi.Button(_nativeDrawerContent,"Добавить в инициативу",()=>InitiativeTracker.Instance?.AddToken(token));
             AtlasUi.Button(_nativeDrawerContent,token.IsHidden?"Показать игрокам":"Скрыть от игроков",()=>token.RequestSetHidden(!token.IsHidden));
         }
@@ -481,6 +664,7 @@ public partial class DiceUI
             AtlasUi.Button(_nativeDrawerContent, "Скин · " + (MimicChestSkins.Find(token.DisplayedSkinId)?.name ?? "Дерево"),
                 () => AtlasChooseTokenSkin(token));
         AtlasUi.Button(_nativeDrawerContent,"Все свойства / состояния…",()=>token.OpenAtlasDetails());
+        RestoreTokenDraftScroll(draft);
     }
     private void AtlasChooseTokenSkin(TokenController token)
     {
@@ -497,19 +681,48 @@ public partial class DiceUI
     }
 
     public void AtlasOpenPublicLibrary(){NativeDrawer("Справочник","public-library");_nativeReferenceSearch=AtlasUi.Input(_nativeDrawerContent,"","Поиск по записям");_nativeReferenceList=AtlasUi.Column(_nativeDrawerContent,"Entries",0,8);_nativeReferenceSearch.onValueChanged.AddListener(NativePopulateReferences);_nativeReferenceKey=null;NativePopulateReferences("");}
-    private void NativePopulateReferences(string filter){if(_nativeReferenceList==null)return;AtlasUi.Clear(_nativeReferenceList);foreach(var e in PublicReferenceLibrary.AtlasEntries.Where(e=>(e.title+" "+e.body).IndexOf(filter,StringComparison.OrdinalIgnoreCase)>=0)){AtlasUi.Text(_nativeReferenceList,e.title,21,title:true,height:38);AtlasUi.Paragraph(_nativeReferenceList,e.body,15);AtlasUi.Divider(_nativeReferenceList);}}
+    private void NativePopulateReferences(string filter)
+    {
+        if (_nativeReferenceList == null) return;
+        AtlasUi.Clear(_nativeReferenceList);
+        var entries = PublicReferenceLibrary.AtlasEntries;
+        bool found = false;
+        foreach (var entry in entries.Where(item => (item.title + " " + item.body)
+            .IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0))
+        {
+            found = true;
+            AtlasUi.Text(_nativeReferenceList, entry.title, 21, title: true, height: 38);
+            AtlasUi.Paragraph(_nativeReferenceList, entry.body);
+            AtlasUi.Divider(_nativeReferenceList);
+        }
+        if (found) return;
+        AtlasUi.Paragraph(_nativeReferenceList, string.IsNullOrEmpty(filter)
+            ? "Мастер ещё не опубликовал записи." : "Совпадений нет. Измените запрос или очистите поиск.");
+        if (!string.IsNullOrEmpty(filter))
+            AtlasUi.Button(_nativeReferenceList, "Очистить поиск", () => _nativeReferenceSearch.text = "");
+    }
     public void AtlasTokenDetails(TokenController token)
     {
         if(token==null||!token.IsVisibleToLocalPlayer)return;NativeDrawer(token.TokenName,"token-details");_nativeToken=token;
         bool own=token.CanEditMasterStats||!IsLocalHost()&&NetworkManager.Singleton!=null&&NetworkPermissions.CanCopyToken(NetworkManager.Singleton.LocalClientId,token);
+        var draft = GetTokenDraft(token);
         NativeTokenTabs(token,1);_nativeTokenSummary=AtlasUi.Paragraph(_nativeDrawerContent,token.GetDisplayedTokenInfo());
-        if(own){var name=AtlasUi.Input(_nativeDrawerContent,token.TokenName,"Имя");AtlasUi.Button(_nativeDrawerContent,"Сохранить имя",()=>token.RequestRename(name.text));AtlasUi.Button(_nativeDrawerContent,"Изображение…",token.AtlasLoadPortrait);AtlasUi.Button(_nativeDrawerContent,"Копировать токен",token.RequestCopy);}
+        if(own){var name=TokenDraftInput(_nativeDrawerContent,draft,0,"Имя");AtlasUi.Button(_nativeDrawerContent,"Сохранить имя",()=>token.RequestRename(name.text));AtlasUi.Button(_nativeDrawerContent,"Изображение…",token.AtlasLoadPortrait);AtlasUi.Button(_nativeDrawerContent,"Копировать токен",token.RequestCopy);}
         if(token.CanEditMasterStats){
             AtlasUi.Divider(_nativeDrawerContent);AtlasUi.Text(_nativeDrawerContent,"Доступ и обзор",21,title:true,height:36);
             foreach(var p in PlayerColors.GetAllPlayers()){var id=p.Key;AtlasUi.Button(_nativeDrawerContent,"Владелец: "+p.Value,()=>token.AssignController(id));}
             AtlasUi.Button(_nativeDrawerContent,"Герой / NPC",()=>token.SetHero(!token.IsHero));
             AtlasUi.Button(_nativeDrawerContent,"Разрешить общее управление",()=>token.SetEveryoneCanMove(true));AtlasUi.Button(_nativeDrawerContent,"Только владелец и мастер",()=>token.SetEveryoneCanMove(false));
-            var vision=AtlasUi.Input(_nativeDrawerContent,token.VisionFeet.ToString(),"Обзор, фт");AtlasUi.Button(_nativeDrawerContent,"Применить обзор",()=>{if(int.TryParse(vision.text,out var value))token.RequestSetVision(value);});
+            var vision = TokenDraftInput(_nativeDrawerContent, draft, 4, "Обзор, фт");
+            AtlasUi.Button(_nativeDrawerContent, "Применить обзор", () =>
+            {
+                if (int.TryParse(vision.text, out int value) && value >= 0 && value <= TokenController.MaxVisionFeet)
+                {
+                    token.RequestSetVision(value);
+                    UpdateDraftFields(draft, 4, 4);
+                }
+                else ShowToolNotice($"Введите обзор от 0 до {TokenController.MaxVisionFeet} футов.", TableNoticeKind.Warning);
+            });
             var data=token.CaptureMasterData();AtlasUi.Button(_nativeDrawerContent,data.hideHp?"Открыть ХП игрокам":"Скрыть ХП",()=>{token.ServerSetMasterVisibility(!data.hideHp,data.hideConditions);AtlasTokenDetails(token);});
             AtlasUi.Button(_nativeDrawerContent,data.hideArmorClass?"Открыть КД игрокам":"Скрыть КД",()=>{token.ServerSetArmorClassVisibility(!data.hideArmorClass);AtlasTokenDetails(token);});
             AtlasUi.Button(_nativeDrawerContent,data.hideConditions?"Открыть состояния":"Скрыть состояния",()=>{token.ServerSetMasterVisibility(data.hideHp,!data.hideConditions);AtlasTokenDetails(token);});
@@ -517,7 +730,8 @@ public partial class DiceUI
             foreach(var condition in TokenConditionCatalog.Ids){var id=condition;AtlasUi.Button(_nativeDrawerContent,(data.conditionIds.Contains(id)?"✓ ":"")+TokenConditionCatalog.DisplayName(id),()=>{token.ServerToggleCondition(id);AtlasTokenDetails(token);});}
             AtlasUi.Divider(_nativeDrawerContent);AtlasUi.Text(_nativeDrawerContent,"Статблок",21,title:true,height:36);AtlasUi.Button(_nativeDrawerContent,"Снять статблок",()=>token.ServerSetStatBlock(""));foreach(var block in SceneFileStore.GetStatBlocks()){var id=block.id;AtlasUi.Button(_nativeDrawerContent,block.name,()=>token.ServerSetStatBlock(id));}
         }
-        if(own)AtlasUi.Button(_nativeDrawerContent,"Удалить токен…",()=>ConfirmAction("Удалить токен?","Он исчезнет у участников сессии.",token.RequestDespawn));
+        if(own)AtlasUi.Button(_nativeDrawerContent,"Удалить токен…",()=>ConfirmAction("Удалить токен?","Он исчезнет у участников сессии.",token.RequestDespawn),danger:true);
+        RestoreTokenDraftScroll(draft);
     }
     private void NativeTokenTabs(TokenController token,int active){var tabs=AtlasUi.Row(_nativeDrawerContent,"TokenTabs",36,3);AtlasUi.Button(tabs,"Параметры",()=>AtlasInspectToken(token),active==0,height:36);AtlasUi.Button(tabs,"Доступ",()=>AtlasTokenDetails(token),active==1,height:36);AtlasUi.Button(tabs,"Статблок",()=>AtlasTokenStatBlock(token),active==2,height:36);AtlasUi.Divider(_nativeDrawerContent,"TabsDivider");}
     private void AtlasTokenStatBlock(TokenController token){

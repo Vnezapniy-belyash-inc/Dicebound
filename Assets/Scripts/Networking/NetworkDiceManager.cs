@@ -8,10 +8,11 @@ using UnityEngine;
 /// Клиент шлёт запрос через CustomMessagingManager, сервер спавнит.
 /// Кубики остаются на столе (не авто-бросок, не авто-удаление).
 /// </summary>
-public class NetworkDiceManager : MonoBehaviour
+public partial class NetworkDiceManager : MonoBehaviour
 {
     private const string MSG_SPAWN_DICE = "SpawnDice";
     private const string MSG_SPAWN_DICE_ACK = "SpawnDiceAck";
+    private const string LimitNotice = "DiceLimitReached";
     private const int MaxSpawnAttempts = 3;
 
     [Header("Prefab")]
@@ -60,11 +61,13 @@ public class NetworkDiceManager : MonoBehaviour
 
     private void Update()
     {
+        TickHand();
         if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer)
         {
             _pendingSpawns.Clear();
             return;
         }
+        ExpireSheetHands();
         // Обрабатываем спавны из очереди (пришли из сетевого потока)
         lock (_pendingSpawns)
         {
@@ -74,6 +77,12 @@ public class NetworkDiceManager : MonoBehaviour
                 if (NetworkManager.Singleton == null
                     || !NetworkManager.Singleton.ConnectedClients.ContainsKey(s.ownerId))
                     continue;
+                // Check at dequeue time so consecutive requests cannot share the final slot.
+                if (!HasDiceRoom(s.ownerId, 1, s.requestId))
+                {
+                    _processedRequests[(s.ownerId, s.requestId)] = 0;
+                    continue;
+                }
                 var spawned = DoSpawn(s.type, s.pos, s.ownerId);
                 _processedRequests[(s.ownerId, s.requestId)] = spawned != null
                     ? spawned.NetworkObjectId : 0;
@@ -91,6 +100,8 @@ public class NetworkDiceManager : MonoBehaviour
                 MSG_SPAWN_DICE, OnSpawnDiceRequest);
             NetworkManager.Singleton.CustomMessagingManager.RegisterNamedMessageHandler(
                 "DespawnDice", OnDespawnDiceRequest);
+            NetworkManager.Singleton.CustomMessagingManager.RegisterNamedMessageHandler(HandRelease, ReceiveRelease);
+            NetworkManager.Singleton.CustomMessagingManager.RegisterNamedMessageHandler(SheetHandControl, ReceiveSheetHandControl);
             _handlerRegistered = true;
         }
 
@@ -102,12 +113,15 @@ public class NetworkDiceManager : MonoBehaviour
         var cmm = NetworkManager.Singleton?.CustomMessagingManager;
         if (_handlerRegistered && cmm != null)
         {
+            cmm.UnregisterNamedMessageHandler(HandRelease);
+            cmm.UnregisterNamedMessageHandler(SheetHandControl);
             cmm.UnregisterNamedMessageHandler(MSG_SPAWN_DICE);
             cmm.UnregisterNamedMessageHandler("DespawnDice");
         }
         _handlerRegistered = false;
         _pendingSpawns.Clear();
         _processedRequests.Clear();
+        _sheetHands.Clear();
     }
 
     private void OnClientStopped(bool wasHost)
@@ -129,6 +143,8 @@ public class NetworkDiceManager : MonoBehaviour
         if (_ackHandlerRegistered) return;
         var cmm = NetworkManager.Singleton?.CustomMessagingManager;
         if (cmm == null) return;
+        cmm.RegisterNamedMessageHandler(HandOffer, ReceiveOffer);
+        cmm.RegisterNamedMessageHandler(LimitNotice, ReceiveLimitNotice);
         cmm.RegisterNamedMessageHandler(MSG_SPAWN_DICE_ACK, OnSpawnDiceAck);
         _ackHandlerRegistered = true;
     }
@@ -138,6 +154,9 @@ public class NetworkDiceManager : MonoBehaviour
         if (!_ackHandlerRegistered) return;
         NetworkManager.Singleton?.CustomMessagingManager?.UnregisterNamedMessageHandler(
             MSG_SPAWN_DICE_ACK);
+        NetworkManager.Singleton?.CustomMessagingManager?.UnregisterNamedMessageHandler(HandOffer);
+        NetworkManager.Singleton?.CustomMessagingManager?.UnregisterNamedMessageHandler(LimitNotice);
+        ClearHand();
         _ackHandlerRegistered = false;
     }
 
@@ -170,6 +189,8 @@ public class NetworkDiceManager : MonoBehaviour
             {
                 NetworkManager.Singleton.CustomMessagingManager.UnregisterNamedMessageHandler(MSG_SPAWN_DICE);
                 NetworkManager.Singleton.CustomMessagingManager.UnregisterNamedMessageHandler("DespawnDice");
+                NetworkManager.Singleton.CustomMessagingManager.UnregisterNamedMessageHandler(HandRelease);
+                NetworkManager.Singleton.CustomMessagingManager.UnregisterNamedMessageHandler(SheetHandControl);
             }
         }
         UnregisterAckHandler();
@@ -181,10 +202,40 @@ public class NetworkDiceManager : MonoBehaviour
         if (NetworkManager.Singleton == null) return;
         if (clientId == NetworkManager.Singleton.LocalClientId) _pendingRequests.Clear();
         if (!NetworkManager.Singleton.IsServer) return;
+        if (_sheetHands.TryGetValue(clientId, out var hand)) RemoveSheetHand(clientId, hand.Request);
         var keys = new List<(ulong Client, int Request)>();
         foreach (var entry in _processedRequests)
             if (entry.Key.Client == clientId) keys.Add(entry.Key);
         foreach (var key in keys) _processedRequests.Remove(key);
+    }
+
+    private bool HasDiceRoom(ulong player, int requested, int requestId = 0)
+    {
+        var nm = NetworkManager.Singleton;
+        if (nm == null || !nm.IsServer) return false;
+        int count = 0;
+        foreach (var obj in nm.SpawnManager.SpawnedObjectsList)
+            if (obj.IsSpawned && obj.TryGetComponent<NetworkDice>(out var die) && die.SpawnerClientId == player)
+                count++;
+        if (DiceManager.Fits(count, requested)) return true;
+
+        if (player == nm.LocalClientId)
+            DiceUI.Instance?.ShowToolNotice(DiceManager.LimitMessage, TableNoticeKind.Warning);
+        else
+        {
+            using var writer = new FastBufferWriter(sizeof(int), Unity.Collections.Allocator.Temp);
+            writer.WriteValueSafe(requestId);
+            nm.CustomMessagingManager.SendNamedMessage(LimitNotice, player, writer);
+        }
+        return false;
+    }
+
+    private void ReceiveLimitNotice(ulong sender, FastBufferReader reader)
+    {
+        if (sender != NetworkManager.ServerClientId || !reader.TryBeginRead(sizeof(int))) return;
+        reader.ReadValueSafe(out int requestId);
+        if (requestId == 0 || _pendingRequests.Remove(requestId))
+            DiceUI.Instance?.ShowToolNotice(DiceManager.LimitMessage, TableNoticeKind.Warning);
     }
 
     /// <summary>
@@ -197,7 +248,8 @@ public class NetworkDiceManager : MonoBehaviour
 
         if (NetworkManager.Singleton.IsServer)
         {
-            DoSpawn(type, spawnPos, NetworkManager.Singleton.LocalClientId);
+            ulong player = NetworkManager.Singleton.LocalClientId;
+            if (HasDiceRoom(player, 1)) DoSpawn(type, spawnPos, player);
         }
         else
         {
@@ -210,43 +262,14 @@ public class NetworkDiceManager : MonoBehaviour
     public bool RollInitiativeGroup(string[] tokenIds)
     {
         if (tokenIds == null || tokenIds.Length == 0 || NetworkManager.Singleton?.IsServer != true || dicePrefab == null) return false;
-        StartCoroutine(SpawnAndRollInitiativeGroup((string[])tokenIds.Clone()));
-        return true;
-    }
-
-    private IEnumerator SpawnAndRollInitiativeGroup(string[] tokenIds)
-    {
-        Vector3 center = MapController.Instance != null ? MapController.Instance.transform.position : Vector3.zero;
-        const int columns = 8;
-        int failed = 0;
-        for (int i = 0; i < tokenIds.Length; i++)
-        {
-            if (NetworkManager.Singleton?.IsServer != true)
+        var types = new DieType[tokenIds.Length];
+        System.Array.Fill(types, DieType.d20);
+        return RollLssDice(types, NetworkManager.ServerClientId, System.DateTimeOffset.UtcNow.AddSeconds(120),
+            () => InitiativeTracker.Instance != null && InitiativeTracker.Instance.AwaitingHand, faces =>
             {
-                for (int pending = i; pending < tokenIds.Length; pending++)
-                {
-                    InitiativeTracker.Instance?.RemovePendingInitiativeAssignment(tokenIds[pending]);
-                    failed++;
-                }
-                break;
-            }
-
-            int column = i % columns;
-            int row = i / columns;
-            Vector3 position = center + new Vector3((column - (columns - 1) * 0.5f) * 0.9f, 0f, row * 0.9f);
-            NetworkObject networkObject = DoSpawn(DieType.d20, position, NetworkManager.Singleton.LocalClientId);
-            var die = networkObject != null ? networkObject.GetComponent<NetworkDice>() : null;
-            if (die == null || !die.IsReady)
-            {
-                if (networkObject != null && networkObject.IsSpawned) networkObject.Despawn();
-                InitiativeTracker.Instance?.RemovePendingInitiativeAssignment(tokenIds[i]);
-                failed++;
-            }
-            else die.Roll();
-
-            if ((i + 1) % 4 == 0) yield return null;
-        }
-        if (failed > 0) DiceUI.Instance?.ShowToolNotice($"Не удалось запустить {failed} автоматических бросков d20.", TableNoticeKind.Error);
+                if (faces == null)
+                    foreach (var token in tokenIds) InitiativeTracker.Instance?.RemovePendingInitiativeAssignment(token);
+            }, true);
     }
 
     private IEnumerator SendSpawnRequestRoutine(int requestId, DieType type, Vector3 pos)
@@ -344,11 +367,11 @@ public class NetworkDiceManager : MonoBehaviour
     }
 
     /// <summary>Main thread: фактический спавн через InstantiateAndSpawn.</summary>
-    private NetworkObject DoSpawn(DieType type, Vector3 spawnPos, ulong ownerId)
+    private NetworkObject DoSpawn(DieType type, Vector3 spawnPos, ulong ownerId, bool fromHand = false, int sheetRequest = 0, int sheetSlot = 0)
     {
         if (dicePrefab == null) return null;
-        Vector3 pos = spawnPos + Random.insideUnitSphere * 0.3f;
-        pos.y = spawnHeight;
+        Vector3 pos = fromHand ? spawnPos : spawnPos + Random.insideUnitSphere * 0.3f;
+        if (!fromHand) pos.y = spawnHeight;
 
         NetworkObject netObj = Instantiate(dicePrefab.gameObject, pos, Random.rotation).GetComponent<NetworkObject>();
         if (netObj == null)
@@ -361,13 +384,17 @@ public class NetworkDiceManager : MonoBehaviour
         netObj.SpawnWithObservers = false;
         netObj.SpawnWithOwnership(ownerId);
         netObj.DontDestroyWithOwner = true;
+        var dice = netObj.GetComponent<NetworkDice>();
+        if (dice != null)
+        {
+            dice.Init(type);
+            if (sheetRequest != 0) dice.HoldInSheet(sheetRequest, sheetSlot);
+        }
         if (LateJoinSync.Instance != null) LateJoinSync.Instance.QueueWorldObject(netObj);
         else
             foreach (ulong clientId in NetworkManager.Singleton.ConnectedClientsIds)
                 if (clientId != NetworkManager.ServerClientId) netObj.NetworkShow(clientId);
 
-        var dice = netObj.GetComponent<NetworkDice>();
-        if (dice != null) dice.Init(type);
         return netObj;
     }
 }

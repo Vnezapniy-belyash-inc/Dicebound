@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Dicebound · Long Story Short</title>
+  <style>
+    * { box-sizing: border-box }
+    body {
+      margin: 0; min-height: 100vh; min-height: 100svh; padding: 22px;
+      display: grid; place-items: center; text-align: center;
+      color: #f7f2e3; background: radial-gradient(ellipse at 50% 35%, #244d40, #10271f 76%);
+      font: 16px/1.55 system-ui, sans-serif;
+    }
+    main {
+      width: min(100%, 490px); padding: clamp(24px, 6vw, 48px) clamp(18px, 6vw, 40px);
+      border: 1px solid #c9986670; border-radius: 18px; background: #18352b;
+      box-shadow: 0 24px 70px #06120d66, inset 0 0 0 5px #112c23;
+    }
+    svg { width: 66px; color: #e8ba84; display: block; margin: auto }
+    header { font: bold 22px Georgia, serif; letter-spacing: .16em; margin: 12px 0 6px }
+    small { color: #e8ba84; letter-spacing: .13em; font-size: 11px }
+    h1 { font: normal clamp(26px, 5vw, 32px)/1.16 Georgia, serif; margin: 30px 0 14px; text-wrap: balance }
+    p { margin: 0; color: #d0ddd5; text-wrap: pretty }
+    a { display: inline-block; margin: 24px 0 14px; padding: 13px 24px; background: #efc38e;
+        border-radius: 8px; color: #132d24; font-weight: 700; text-decoration: none }
+    a:hover { background: #ffdaa8 }
+    a:focus-visible { outline: 3px solid white; outline-offset: 4px }
+    #hint { font-size: 14px; color: #b6c8c0 }
+    [hidden] { display: none }
+  </style>
+</head>
+<body>
+  <main>
+    <svg viewBox="0 0 80 88" aria-hidden="true" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2">
+      <path d="M40 3 76 24V64L40 85 4 64V24Z M40 3V20L4 24 20 57 4 64M76 24 40 20 20 57H60L40 20M76 24 60 57 76 64M20 57 40 85 60 57"/>
+      <path fill="currentColor" d="M40 36 44 45 40 50 36 45Z"/>
+    </svg>
+    <header>DICEBOUND</header>
+    <small>LONG STORY SHORT</small>
+    <section aria-live="polite">
+      <h1 id="title">Подключение листов</h1>
+      <p id="message">Откройте кампанию в Dicebound и нажмите «Подключить LSS».</p>
+      <a id="open" hidden rel="noreferrer">Открыть Dicebound</a>
+      <p id="hint" hidden>Если игра не открылась автоматически, нажмите кнопку. После возврата в игру вкладку можно закрыть.</p>
+    </section>
+    <noscript>Для возврата в игру включите JavaScript и повторите подключение.</noscript>
+  </main>
+  <script>
+    (() => {
+      const title = document.getElementById('title');
+      const message = document.getElementById('message');
+      const link = document.getElementById('open');
+      const hint = document.getElementById('hint');
+      const params = new URLSearchParams(location.search);
+      const responseHash = location.hash;
+      const hasResponse = location.search || responseHash;
+      if (!hasResponse) return;
+      try { history.replaceState(null, '', location.pathname); } catch { /* Local preview */ }
+      const show = (heading, text) => {
+        link.hidden = hint.hidden = true;
+        link.removeAttribute('href');
+        title.textContent = heading;
+        message.textContent = text;
+      };
+      const retry = 'Вернитесь в Dicebound и снова нажмите «Подключить LSS».';
+      if (responseHash || window.self !== window.top ||
+          location.origin + location.pathname !== 'https://dicebound.website.yandexcloud.net/lss-callback/') {
+        show('Проверьте адрес страницы', retry);
+        return;
+      }
+      const valid = key => params.getAll(key).length === 1 &&
+        params.get(key).trim() !== '' && !/[\x00-\x1f\x7f]/.test(params.get(key));
+      const failed = params.has('error');
+      if (!valid('state') || failed === params.has('code') ||
+          !valid(failed ? 'error' : 'code') || (failed && params.get('error') !== 'access_denied')) {
+        show('Не удалось получить ответ LSS', retry);
+        return;
+      }
+
+      // The desktop client must verify state against a pending attempt before redeeming the code.
+      const target = new URL('dicebound://oauth');
+      const field = failed ? 'error' : 'code';
+      target.searchParams.set(field, params.get(field));
+      target.searchParams.set('state', params.get('state'));
+      link.href = target.href;
+      title.textContent = failed ? 'Доступ не предоставлен' : 'Возвращение в игру';
+      message.textContent = failed ? 'Вы отменили подключение. Можно вернуться в игру или закрыть вкладку.'
+        : 'Разрешите браузеру открыть Dicebound. Статус подключения появится в игре.';
+      link.hidden = false;
+
+
+      hint.hidden = false;
+      const deadline = Date.now() + 60000;
+      const expire = () => show('Время ожидания истекло', retry);
+      setTimeout(expire, 60000);
+      link.addEventListener('click', event => {
+        if (Date.now() >= deadline) { event.preventDefault(); expire(); }
+      });
+      window.addEventListener('pagehide', () => show('Возврат в Dicebound', retry));
+      try { location.assign(target.href); } catch { /* A user gesture may be required. */ }
+    })();
+  </script>
+</body>
+</html>

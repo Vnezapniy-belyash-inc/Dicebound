@@ -13,6 +13,9 @@ public partial class TokenController
     private RawImage[] _labelIcons;
     private RectTransform _conditionTooltip;
     private string _lastLabelName;
+    private Text _hpChip, _armorChip;
+    private float _labelTop;
+    private (int hp, int max, int armor) _lastStats = (-2, -2, -2);
 
     private void LateUpdate()
     {
@@ -31,6 +34,7 @@ public partial class TokenController
         _labelPlate.anchoredPosition = new Vector2(label.x, -label.y);
         _labelPlate.localScale = new Vector3(scale, scale, 1f);
         _labelOpacity.alpha = IsHidden ? 0.35f : 1f;
+        UpdateLssChips(label, scale);
         UpdateLabelName();
         UpdateLabelConditions(label, scale);
     }
@@ -49,6 +53,7 @@ public partial class TokenController
         var camera = Camera.main;
         if (camera == null || !TokenLabelLayout.Project(camera, DisplayTransform, _labelBounds, Screen.height, out label))
             return false;
+        _labelTop = label.yMax - label.width;
         if (_labelGrid == null) _labelGrid = FindAnyObjectByType<GridManager>();
         if (_labelGrid != null)
         {
@@ -62,6 +67,7 @@ public partial class TokenController
                 min = Vector2.Min(min, screen);
                 max = Vector2.Max(max, screen);
             }
+            _labelTop = min.y + (max.y - min.y) * .01f;
             label = TokenLabelLayout.PlaceInsideCell(label, Rect.MinMaxRect(min.x, min.y, max.x, max.y));
         }
         return label.Overlaps(new Rect(0, 0, Screen.width, Screen.height));
@@ -90,9 +96,98 @@ public partial class TokenController
         _lastLabelName = null;
     }
 
+    private static Texture2D _heartIcon, _shieldIcon;
+
+    // Shared silhouettes, independent of the current font's symbol coverage.
+    private static Texture2D StatIcon(bool heart)
+    {
+        var cached = heart ? _heartIcon : _shieldIcon;
+        if (cached != null) return cached;
+        const int size = 96;
+        var icon = new Texture2D(size, size, TextureFormat.RGBA32, true)
+        {
+            name = heart ? "Health heart" : "Armor shield",
+            wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear
+        };
+        for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++)
+        {
+            float u = Mathf.Abs((x + .5f) / size * 2 - 1);
+            float v = (y + .5f) / size;
+            bool inside;
+            if (heart)
+            {
+                float dx = u - .415f, dy = (v - .65f) * 2;
+                inside = dx * dx + dy * dy < .52f * .52f ||
+                    (v <= .49f && v > .06f + .54f * u);
+            }
+            else
+                inside = u < .83f && v <= .98f - .15f * u &&
+                    v > .025f + .22f * u + .55f * Mathf.Pow(u, 5);
+            icon.SetPixel(x, y, new Color(1, 1, 1, inside ? 1 : 0));
+        }
+        icon.Apply(true, true);
+        if (heart) _heartIcon = icon;
+        else _shieldIcon = icon;
+        return icon;
+    }
+
+    private Text LabelChip(bool health, float width)
+    {
+        var plate = AtlasUi.Panel(_labelPlate, health ? "Health" : "Armor", new Color(.06f,.08f,.11f,.94f));
+        plate.GetComponent<Image>().raycastTarget = false;
+        AtlasUi.Place(plate, 0, 0, width, 24);
+        var icon = AtlasUi.Node(plate, "Icon").gameObject.AddComponent<RawImage>();
+        icon.raycastTarget = false;
+        icon.texture = StatIcon(health);
+        icon.color = health ? new Color(1f,.23f,.27f) : new Color(.22f,.64f,1f);
+        AtlasUi.Place(icon.rectTransform, 3, 3, 18, 18);
+        const int size = 18;
+        var text = AtlasUi.Text(plate, "", size, Color.white);
+        AtlasUi.Fill(text.rectTransform, 22, 0, 3, 0);
+        text.alignment = TextAnchor.MiddleCenter;
+        text.resizeTextForBestFit = true;
+        text.resizeTextMinSize = 8;
+        text.resizeTextMaxSize = size;
+        text.horizontalOverflow = HorizontalWrapMode.Wrap;
+        return text;
+    }
+
+    private void UpdateLssChips(Rect label, float scale)
+    {
+        if (!HasLssCharacter || scale <= 0)
+        {
+            if (_hpChip != null)
+            {
+                _hpChip.transform.parent.gameObject.SetActive(false);
+                _armorChip.transform.parent.gameObject.SetActive(false);
+            }
+            return;
+        }
+        if (_hpChip == null)
+        {
+            _hpChip = LabelChip(true, 74);
+            _armorChip = LabelChip(false, 48);
+        }
+        float top = (_labelTop - label.y) / scale;
+        var hp = (RectTransform)_hpChip.transform.parent;
+        var armor = (RectTransform)_armorChip.transform.parent;
+        hp.anchoredPosition = new Vector2(0, -top);
+        armor.anchoredPosition = new Vector2(TokenLabelLayout.DesignWidth - armor.rect.width, -top);
+        int current = (_lssFields.Value & 1) != 0 ? DisplayedCurrentHp : -1;
+        int ac = (_lssFields.Value & 2) != 0 ? DisplayedArmorClass : -1;
+        hp.gameObject.SetActive(current >= 0);
+        armor.gameObject.SetActive(ac >= 0);
+        var stats = (current, DisplayedMaxHp, ac);
+        if (_lastStats == stats) return;
+        _lastStats = stats;
+        _hpChip.text = $"{current}/{DisplayedMaxHp}";
+        _armorChip.text = ac.ToString();
+    }
+
     private void UpdateLabelName()
     {
-        string name = TokenName;
+        string name = HasLssCharacter ? _lssName.Value.ToString() : TokenName;
         if (_lastLabelName == name) return;
         _lastLabelName = name;
         _labelName.text = name;

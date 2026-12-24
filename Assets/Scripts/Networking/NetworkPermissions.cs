@@ -13,18 +13,6 @@ public static class NetworkPermissions
         return nm != null && clientId == NetworkManager.ServerClientId;
     }
 
-    public static bool HostHasSpawnedDice(ulong hostClientId)
-    {
-        var dice = Object.FindObjectsByType<NetworkDice>(FindObjectsInactive.Exclude);
-        foreach (var d in dice)
-        {
-            if (d != null && d.IsSpawned && d.SpawnerClientId == hostClientId)
-                return true;
-        }
-
-        return false;
-    }
-
     public static bool HostHasSpawnedCellMarkers(ulong hostClientId)
     {
         var markers = Object.FindObjectsByType<CellMarker>(FindObjectsInactive.Exclude);
@@ -52,14 +40,6 @@ public static class NetworkPermissions
         return false;
     }
 
-    public static bool ShouldDeleteDiceInClearAll(
-        NetworkDice dice, ulong localClientId, bool isHost, bool hostHasOwnDice)
-    {
-        if (dice == null || !dice.IsSpawned) return false;
-
-        return ShouldDeleteInClearAll(dice.SpawnerClientId, localClientId, isHost, hostHasOwnDice);
-    }
-
     public static bool ShouldDeleteCellMarkerInClearAll(
         CellMarker marker, ulong localClientId, bool isHost, bool hostHasOwnMarkers)
     {
@@ -77,13 +57,9 @@ public static class NetworkPermissions
         return false;
     }
 
-    public static bool CanDespawnDice(ulong senderId, NetworkDice dice)
-    {
-        if (dice == null || !dice.IsSpawned) return false;
-
-        bool hostHasOwn = IsHostClient(senderId) && HostHasSpawnedDice(senderId);
-        return CanDespawnSpawnedObject(senderId, dice.SpawnerClientId, hostHasOwn);
-    }
+    // Clearing dice is personal, including for the host. Marker cleanup has separate rules.
+    public static bool CanDespawnDice(ulong senderId, NetworkDice dice) =>
+        dice != null && dice.IsSpawned && dice.SpawnerClientId == senderId;
 
     public static bool CanDespawnCellMarker(ulong senderId, CellMarker marker)
     {

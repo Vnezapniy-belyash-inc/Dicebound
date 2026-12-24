@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using Unity.Collections;
@@ -15,6 +16,7 @@ using System.IO.Compression;
 public class DiceboundLobbyIntegrationTests
 {
     private NetworkManager _host, _client;
+    private int[] _sheetThrowFaces;
     private int _funReceived, _funType;
     private ulong _funTarget;
     private Vector3 _funPoint, _funRgb;
@@ -121,6 +123,176 @@ public class DiceboundLobbyIntegrationTests
     }
 
     [UnityTest]
+    public IEnumerator SheetHandReplicatesBeforeReleaseAndThrowsTheSameDie()
+    {
+        UnityEditor.SceneManagement.EditorSceneManager.NewScene(UnityEditor.SceneManagement.NewSceneSetup.EmptyScene,
+            UnityEditor.SceneManagement.NewSceneMode.Single);
+        yield return new EnterPlayMode();
+        const BindingFlags Internal = BindingFlags.Instance | BindingFlags.NonPublic;
+        var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/NetworkDice.prefab");
+        Assert.That(prefab, Is.Not.Null);
+        var networkPrefab = prefab.GetComponent<NetworkObject>();
+        Assert.That(networkPrefab, Is.Not.Null);
+        _scene = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        _scene.transform.position = new Vector3(0, -.5f, 0);
+        _scene.transform.localScale = new Vector3(60, 1, 60);
+        var grid = _scene.AddComponent(RuntimeType("GridManager"));
+        grid.GetType().GetField("gridWidth").SetValue(grid, 40);
+        grid.GetType().GetField("gridHeight").SetValue(grid, 40);
+        var registry = _scene.AddComponent(RuntimeType("PlayerRegistry"));
+        var diceManagerType = RuntimeType("NetworkDiceManager");
+        var diceManager = _scene.AddComponent(diceManagerType);
+        var prefabField = diceManagerType.GetField("dicePrefab");
+        Assert.That(prefabField, Is.Not.Null);
+        prefabField.SetValue(diceManager, networkPrefab);
+        _host = Manager("Sheet dice host");
+        _host.AddNetworkPrefab(prefab);
+        Assert.That(_host.StartHost(), Is.True);
+        _client = Manager("Sheet dice thrower");
+        _client.AddNetworkPrefab(prefab);
+        Assert.That(_client.StartClient(), Is.True);
+        float deadline = Time.realtimeSinceStartup + 5;
+        while (!_client.IsConnectedClient && Time.realtimeSinceStartup < deadline) yield return null;
+        Assert.That(_client.IsConnectedClient, Is.True);
+
+        ulong thrower = _client.LocalClientId;
+        registry.GetType().GetMethod("RegisterPlayerOnServer", Internal).Invoke(registry, new object[] { thrower, "Sheet thrower" });
+        const int request = 5, gesture = 21;
+        var dieType = RuntimeType("NetworkDice");
+        int d20 = Convert.ToInt32(Enum.Parse(RuntimeType("DieType"), "d20"));
+        RequestSheetDie(_client, request, d20);
+        deadline = Time.realtimeSinceStartup + 5;
+        NetworkObject observedDie;
+        while ((observedDie = _client.SpawnManager.SpawnedObjectsList
+            .FirstOrDefault(obj => obj.GetComponent(RuntimeType("NetworkDice")) != null)) == null
+            && Time.realtimeSinceStartup < deadline) yield return null;
+        Assert.That(observedDie, Is.Not.Null);
+        ulong dieId = observedDie.NetworkObjectId;
+        Assert.That(observedDie.OwnerClientId, Is.EqualTo(thrower));
+        var serverDie = _host.SpawnManager.SpawnedObjects[dieId];
+        // Isolate the server replica from the simulated client's physics.
+        var hostPhysics = UnityEngine.SceneManagement.SceneManager.CreateScene("Sheet dice server physics",
+            new UnityEngine.SceneManagement.CreateSceneParameters(UnityEngine.SceneManagement.LocalPhysicsMode.Physics3D));
+        UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(serverDie.gameObject, hostPhysics);
+        Assert.That(serverDie.GetComponent<Rigidbody>().isKinematic, Is.True);
+        Assert.That(observedDie.GetComponent<Collider>().enabled, Is.False);
+
+        var clientDie = observedDie.GetComponent(dieType);
+        Assert.That(dieType.GetMethod("BeginDrag").Invoke(clientDie, new object[] { gesture }), Is.True);
+        var heldPoint = new Vector3(2, observedDie.transform.position.y, 0);
+        dieType.GetMethod("SetDragPreview").Invoke(clientDie, new object[] { gesture, heldPoint });
+        dieType.GetMethod("MoveDrag").Invoke(clientDie, new object[] { gesture, heldPoint });
+        deadline = Time.realtimeSinceStartup + 3;
+        while (observedDie.transform.position.x < 1.8f && Time.realtimeSinceStartup < deadline)
+        {
+            yield return new WaitForSecondsRealtime(.05f);
+            dieType.GetMethod("MoveDrag").Invoke(clientDie, new object[] { gesture, heldPoint });
+        }
+        Assert.That(observedDie.transform.position.x, Is.EqualTo(2f).Within(.2f));
+
+        var displayPosition = dieType.GetProperty("DisplayPosition");
+        var pointUnderCursor = new Vector3(4, observedDie.transform.position.y, 0);
+        var velocity = Vector3.right * 2f;
+        dieType.GetMethod("SetDragPreview").Invoke(clientDie, new object[] { gesture, pointUnderCursor });
+        Assert.That(displayPosition.GetValue(clientDie), Is.EqualTo(pointUnderCursor));
+        Assert.That(observedDie.transform.position.x, Is.EqualTo(2f).Within(.2f));
+        var savedRandom = UnityEngine.Random.state;
+        try
+        {
+            UnityEngine.Random.InitState(147);
+            RuntimeType("DiceDragHandler").GetMethod("ThrowNetworkDie", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { clientDie, gesture, pointUnderCursor, velocity, .15f });
+        }
+        finally { UnityEngine.Random.state = savedRandom; }
+        var localBody = (Rigidbody)dieType.GetField("_localThrowBody", Internal).GetValue(clientDie);
+        Assert.That(localBody, Is.Not.Null);
+        Assert.That(localBody.linearVelocity, Is.EqualTo(velocity));
+        Assert.That(localBody.angularVelocity.sqrMagnitude, Is.Positive);
+        Assert.That(serverDie.transform.position.x, Is.EqualTo(2f).Within(.2f));
+
+        var types = Array.CreateInstance(RuntimeType("DieType"), 1);
+        types.SetValue(Enum.Parse(RuntimeType("DieType"), "d20"), 0);
+        var roll = diceManagerType.GetMethod("RollLssDice", Internal);
+        Assert.That((bool)roll.Invoke(diceManager, new object[] { types, thrower, DateTimeOffset.UtcNow.AddSeconds(25),
+            (Func<bool>)(() => true), (Action<int[]>)RecordSheetThrow, false, request }), Is.True);
+        deadline = Time.realtimeSinceStartup + 3;
+        while (!serverDie.GetComponent<Collider>().enabled && Time.realtimeSinceStartup < deadline) yield return null;
+        Assert.That(serverDie.GetComponent<Collider>().enabled, Is.True);
+        Assert.That(serverDie.GetComponent<Rigidbody>().isKinematic, Is.True);
+        var serverDice = serverDie.GetComponent(dieType);
+        var hasResult = dieType.GetProperty("HasResult");
+        // Recreate a grounded die that keeps sliding and cannot meet the ordinary quiet threshold.
+        localBody.position = new Vector3(localBody.position.x, .48f, localBody.position.z);
+        deadline = Time.realtimeSinceStartup + 3;
+        while (localBody != null && !localBody.isKinematic && Time.realtimeSinceStartup < deadline)
+        {
+            localBody.linearVelocity = new Vector3(.8f, Mathf.Clamp(localBody.linearVelocity.y, -.3f, .2f), 0);
+            localBody.angularVelocity = Vector3.forward;
+            yield return null;
+        }
+        Assert.That(localBody == null || localBody.isKinematic, Is.True, "The grounded slide never ended.");
+        deadline = Time.realtimeSinceStartup + 3;
+        while (_sheetThrowFaces == null && Time.realtimeSinceStartup < deadline) yield return null;
+        Assert.That((bool)hasResult.GetValue(serverDice), Is.True,
+            DescribeSheetThrow(dieType, serverDice, clientDie, localBody));
+        Assert.That(_sheetThrowFaces, Is.EqualTo(new[] { (int)dieType.GetProperty("Result").GetValue(serverDice) }));
+        Assert.That(_host.SpawnManager.SpawnedObjects[dieId], Is.SameAs(serverDie));
+        Assert.That(_client.SpawnManager.SpawnedObjects[dieId], Is.SameAs(observedDie));
+        var visual = observedDie.GetComponent(RuntimeType("NetworkDragPreview"));
+        var active = visual.GetType().GetProperty("IsActive");
+        deadline = Time.realtimeSinceStartup + 3;
+        while ((bool)active.GetValue(visual) && Time.realtimeSinceStartup < deadline) yield return null;
+        Assert.That((bool)active.GetValue(visual), Is.False);
+        Assert.That(observedDie.GetComponent<Collider>().enabled, Is.True);
+        var ray = new Ray(observedDie.transform.position + Vector3.up * 3, Vector3.down);
+        object[] hit = { ray, default(RaycastHit) };
+        var raycast = RuntimeType("DiceDragHandler").GetMethod("TryGetPointerHit", BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.That(raycast.Invoke(null, hit), Is.True);
+        Assert.That(((RaycastHit)hit[1]).collider.gameObject, Is.SameAs(observedDie.gameObject));
+        const int pickup = 22;
+        Assert.That(dieType.GetMethod("BeginDrag").Invoke(clientDie, new object[] { pickup }), Is.True);
+        var pickupPoint = observedDie.transform.position + Vector3.right * .75f;
+        deadline = Time.realtimeSinceStartup + 3;
+        while (Vector3.Distance(serverDie.transform.position, pickupPoint) > .05f && Time.realtimeSinceStartup < deadline)
+        {
+            dieType.GetMethod("MoveDrag").Invoke(clientDie, new object[] { pickup, pickupPoint });
+            yield return new WaitForSecondsRealtime(.05f);
+        }
+        Assert.That(Vector3.Distance(serverDie.transform.position, pickupPoint), Is.LessThanOrEqualTo(.05f));
+    }
+
+    private void RecordSheetThrow(int[] faces) => _sheetThrowFaces = faces;
+
+    private static string DescribeSheetThrow(Type type, Component server, Component client, Rigidbody localBody)
+    {
+        const BindingFlags Internal = BindingFlags.Instance | BindingFlags.NonPublic;
+        object Held(Component die)
+        {
+            object state = type.GetField("_heldInSheet", Internal).GetValue(die);
+            return state.GetType().GetProperty("Value").GetValue(state);
+        }
+        return $"server position {server.transform.position}, client position {client.transform.position}, " +
+            $"hold {Held(server)}/{Held(client)}, remote thrower {type.GetField("_remoteThrowClient", Internal).GetValue(server)}, " +
+            $"last pose {type.GetField("_latestPoseTime", Internal).GetValue(server)}, " +
+            $"local gesture {type.GetField("_localThrowGesture", Internal).GetValue(client)}, " +
+            (localBody == null ? "local physics body gone" :
+                $"local position {localBody.position}, velocity {localBody.linearVelocity}, spin {localBody.angularVelocity}, " +
+                $"damping {localBody.linearDamping}/{localBody.angularDamping}");
+    }
+
+    private static void RequestSheetDie(NetworkManager client, int request, int dieType)
+    {
+        using var writer = new FastBufferWriter(32, Allocator.Temp);
+        writer.WriteValueSafe(request);
+        writer.WriteValueSafe(Vector3.zero);
+        writer.WriteValueSafe(0f);
+        writer.WriteValueSafe(1);
+        writer.WriteValueSafe(dieType);
+        client.CustomMessagingManager.SendNamedMessage("DiceSheetHandControl2", NetworkManager.ServerClientId, writer,
+            NetworkDelivery.ReliableFragmentedSequenced);
+    }
+
+    [UnityTest]
     public IEnumerator ServerRepliesToConnectedClientHeartbeat()
     {
         UnityEditor.SceneManagement.EditorSceneManager.NewScene(UnityEditor.SceneManagement.NewSceneSetup.EmptyScene, UnityEditor.SceneManagement.NewSceneMode.Single);
@@ -152,6 +324,7 @@ public class DiceboundLobbyIntegrationTests
 
     private readonly System.Collections.Generic.List<string> _chatLines = new();
     private byte[] _chatImage;
+    private bool _chatRollReceived;
 
     [UnityTest]
     public IEnumerator LobbyChatSendsHistoryAndImageThroughTheClientConnection()
@@ -184,6 +357,7 @@ public class DiceboundLobbyIntegrationTests
         Assert.That(_client.CustomMessagingManager, Is.Not.Null);
         _chatLines.Clear();
         _chatImage = null;
+        _chatRollReceived = false;
         _client.CustomMessagingManager.RegisterNamedMessageHandler("LobbyChat.Entry.v1", (sender, reader) =>
         {
             Assert.That(sender, Is.EqualTo(NetworkManager.ServerClientId));
@@ -192,6 +366,7 @@ public class DiceboundLobbyIntegrationTests
             string nickname = System.Text.Encoding.UTF8.GetString(ReadChatBlob(ref reader));
             string text = System.Text.Encoding.UTF8.GetString(ReadChatBlob(ref reader));
             _chatImage = ReadChatBlob(ref reader);
+            if (reader.Position < reader.Length) reader.ReadValueSafe(out _chatRollReceived);
             _chatLines.Add(nickname + " " + text);
         });
 
@@ -219,6 +394,14 @@ public class DiceboundLobbyIntegrationTests
         while (_chatLines.Count < 2 && Time.realtimeSinceStartup < deadline) yield return null;
         Assert.That(_chatLines, Is.EqualTo(new[] { "Ведущий До подключения", "Игрок Привет!" }));
         Assert.That(_chatImage, Is.EqualTo(image));
+        Assert.That(_chatRollReceived, Is.False);
+        const string result = "Проверка · Атлетика · преимущество · 2d20kh1+3 = 20";
+        chat.GetType().GetMethod("PublishRoll", instance).Invoke(chat, new object[] { _client.LocalClientId, result });
+        deadline = Time.realtimeSinceStartup + 5f;
+        while (_chatLines.Count < 3 && Time.realtimeSinceStartup < deadline) yield return null;
+        Assert.That(_chatLines.Count, Is.EqualTo(3));
+        Assert.That(_chatLines[2], Is.EqualTo("Игрок " + result));
+        Assert.That(_chatRollReceived, Is.True);
     }
 
     private static byte[] ReadChatBlob(ref FastBufferReader reader)

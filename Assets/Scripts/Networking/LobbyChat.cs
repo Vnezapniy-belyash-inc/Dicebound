@@ -27,9 +27,11 @@ internal sealed class LobbyChat : IDisposable
         internal readonly long Timestamp;
         internal readonly string Author, Text;
         internal readonly byte[] Image;
+        internal readonly bool IsRoll;
 
-        internal Entry(ulong sender, long timestamp, string author, string text, byte[] image)
+        internal Entry(ulong sender, long timestamp, string author, string text, byte[] image, bool isRoll = false)
         {
+            IsRoll = isRoll;
             Sender = sender;
             Timestamp = timestamp;
             Author = author;
@@ -146,9 +148,20 @@ internal sealed class LobbyChat : IDisposable
             return;
         }
 
+        Publish(sender, message, image, false);
+    }
+
+    internal void PublishRoll(ulong sender, string result)
+    {
+        if (!_network.IsServer || _messages == null || string.IsNullOrEmpty(result)) return;
+        Publish(sender, result.Length > TextLimit ? result.Substring(0, TextLimit) : result, Array.Empty<byte>(), true);
+    }
+
+    private void Publish(ulong sender, string message, byte[] image, bool isRoll)
+    {
         string author = PlayerColors.GetNickname(sender) ?? $"P{sender}";
-        var entry = new Entry(sender, DateTime.UtcNow.Ticks, author, message, image);
-        int size = image.Length + text.Length + 80;
+        var entry = new Entry(sender, DateTime.UtcNow.Ticks, author, message, image, isRoll);
+        int size = image.Length + Encoding.UTF8.GetByteCount(message) + 80;
         _history.Enqueue((entry, size));
         _historySize += size;
         while (_history.Count > 100 || _historySize > HistoryBudget)
@@ -258,6 +271,7 @@ internal sealed class LobbyChat : IDisposable
         WriteBlob(writer, author);
         WriteBlob(writer, text);
         WriteBlob(writer, entry.Image);
+        if (entry.IsRoll) writer.WriteValueSafe(true);
         _messages.SendNamedMessage(EntryName, target, writer, Delivery);
     }
 
@@ -269,9 +283,12 @@ internal sealed class LobbyChat : IDisposable
         if (timestamp < 0 || timestamp > DateTime.MaxValue.Ticks
             || !TryReadBlob(ref reader, 64, out var author)
             || !TryReadBlob(ref reader, TextLimit * 3, out var text)
-            || !TryReadBlob(ref reader, ImageLimit, out var image) || reader.Position != reader.Length
+            || !TryReadBlob(ref reader, ImageLimit, out var image)
             || (image.Length > 0 && !TryGetImageSize(image, out _, out _, out _))) return;
-        Received?.Invoke(new Entry(authorId, timestamp, Encoding.UTF8.GetString(author), Encoding.UTF8.GetString(text), image));
+        bool roll = false;
+        if (reader.Position < reader.Length) reader.ReadValueSafe(out roll);
+        if (reader.Position != reader.Length) return;
+        Received?.Invoke(new Entry(authorId, timestamp, Encoding.UTF8.GetString(author), Encoding.UTF8.GetString(text), image, roll));
     }
 
     private static void WriteBlob(FastBufferWriter writer, byte[] bytes)

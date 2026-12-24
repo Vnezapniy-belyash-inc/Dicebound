@@ -22,7 +22,7 @@ public static class DieMeshGenerator
     {
         switch (type)
         {
-            // d4: основание = 1, вокруг вершины по часовой 2,3,4; результат = нижняя грань
+            // d4: основание = 1, вокруг вершины по часовой 2,3,4; значение относится к противоположной вершине
             case DieType.d4:
             {
                 var (mesh, faces) = BuildMesh(BuildTetrahedron(), EnumerateFaceValues(4));
@@ -38,7 +38,7 @@ public static class DieMeshGenerator
                 AssignConventionalD8Values(faces);
                 return (mesh, faces);
             }
-            // d10: верхнее кольцо по часовой 1,9,5,3,7 → низ 10,2,6,8,4 (сумма 11)
+            // d10: верхнее кольцо по часовой 1,9,5,3,7 → низ 8,0,4,6,2 (сумма 9)
             case DieType.d10:
             {
                 var (mesh, faces) = BuildD10(EnumerateFaceValues(10));
@@ -489,13 +489,13 @@ public static class DieMeshGenerator
         return v;
     }
 
-    // d10: верхнее кольцо 1,9,5,3,7; низ 10,2,6,8,4
+    // d10: верхнее кольцо 1,9,5,3,7; низ 8,0,4,6,2
     static readonly int[] ConventionalD10UpperRing = { 1, 9, 5, 3, 7 };
     // d100: то же расположение ×10; 0 отображается как «00»
     static readonly int[] ConventionalD100UpperRing = { 10, 90, 50, 30, 70 };
 
     static void AssignConventionalD10Values(DieFaceData[] faces)
-        => AssignTrapezohedronRingValues(faces, ConventionalD10UpperRing, 11);
+        => AssignTrapezohedronRingValues(faces, ConventionalD10UpperRing, 9);
 
     static void AssignConventionalD100Values(DieFaceData[] faces)
         => AssignTrapezohedronRingValues(faces, ConventionalD100UpperRing, 90);

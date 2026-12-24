@@ -4,7 +4,6 @@ using UnityEngine.InputSystem;
 /// <summary>
 /// Тестовый скрипт — управление дайсами с клавиатуры:
 ///   Space — спавнит все типы дайсов
-///   R     — бросает все
 ///   C     — очищает все
 /// </summary>
 public class DiceManagerTester : MonoBehaviour
@@ -18,9 +17,6 @@ public class DiceManagerTester : MonoBehaviour
         if (k == null) return;
 
         if (!GameplayInputGate.AllowsKeyboardHotkeys) return;
-
-        if (k.rKey.wasPressedThisFrame)
-            DiceManager.Instance.RollAll();
 
         if (k.cKey.wasPressedThisFrame)
             DiceManager.Instance.ClearAll();

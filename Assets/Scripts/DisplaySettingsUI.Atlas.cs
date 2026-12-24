@@ -6,10 +6,11 @@ using UnityEngine.UI;
 
 public partial class DisplaySettingsUI
 {
-    private RectTransform _atlasSettingsPanel, _atlasSettingsBody;
+    private RectTransform _atlasSettingsPanel, _atlasSettingsHeader, _atlasSettingsBody;
     private Canvas _atlasSettingsCanvas;
     private string _atlasSettingsKey;
-    private Text _atlasCountdown;
+    private Text _atlasCountdown, _atlasScaleValue, _atlasCameraSpeed;
+    private Button _atlasAutosave, _atlasExportHistory;
 
     private void UpdateAtlasSettings()
     {
@@ -17,6 +18,7 @@ public partial class DisplaySettingsUI
         var network = NetworkManager.Singleton;
         bool inSession = network != null && network.IsListening;
         bool host = network != null && network.IsHost;
+        if (!host && _section == 2) _section = 0;
         string key = $"{_section}:{_pending}:{_resolutionIndex}:{_modeIndex}:{SceneFileStore.MovementPolicy}:{LocalControls.TokenHover}:{inSession}:{host}";
         if (_atlasSettingsBody == null || key != _atlasSettingsKey)
         {
@@ -25,9 +27,19 @@ public partial class DisplaySettingsUI
             LayoutRebuilder.ForceRebuildLayoutImmediate(_atlasSettingsBody);
         }
         float scale = Mathf.Max(.01f, _atlasSettingsCanvas.scaleFactor);
-        float height = Mathf.Clamp(LayoutUtility.GetPreferredHeight(_atlasSettingsBody) + 12, 250, 470);
+        float height = Mathf.Clamp(LayoutUtility.GetPreferredHeight(_atlasSettingsBody) + 110, 250, 470);
         _atlasSettingsPanel.sizeDelta = new Vector2(Mathf.Min(600, Screen.width / scale - 24),
             Mathf.Min(height, Screen.height / scale - 24));
+        if (_atlasScaleValue != null)
+            _atlasScaleValue.text = $"{Mathf.RoundToInt(LocalUiScale.Value * 100)}%";
+        if (_atlasCameraSpeed != null)
+            _atlasCameraSpeed.text = $"{LocalControls.CameraSpeed:0.0}×";
+
+        var fog = FogManager.Instance;
+        bool canEdit = host && SceneFileStore.HasCampaign && fog != null;
+        UpdateCampaignPreference(_atlasAutosave, canEdit, fog != null && fog.Autosave);
+        UpdateCampaignPreference(_atlasExportHistory, canEdit, fog != null && fog.SaveWithHistory);
+
         if (_atlasCountdown != null && _pending)
             _atlasCountdown.text = "Подтвердите экран · " + Mathf.CeilToInt(_confirmationDeadline - Time.realtimeSinceStartup) + " с";
     }
@@ -42,18 +54,30 @@ public partial class DisplaySettingsUI
             scaler.referenceResolution = new Vector2(1600, 900);
             scaler.matchWidthOrHeight = .5f;
             _inputBlocker.transform.GetChild(0).GetComponent<Image>().color = new Color(.03f, .10f, .07f, .82f);
-            _atlasSettingsBody = AtlasUi.Scroll(_inputBlocker.transform, "AtlasSettings", out var scroll, 22);
-            _atlasSettingsPanel = (RectTransform)scroll.transform;
+            _atlasSettingsPanel = AtlasUi.Panel(_inputBlocker.transform, "AtlasSettings", AtlasUi.Paper);
+            _atlasSettingsHeader = AtlasUi.Column(_atlasSettingsPanel, "SettingsHeader", 14, 4);
+            _atlasSettingsHeader.anchorMin = new Vector2(0, 1);
+            _atlasSettingsHeader.anchorMax = Vector2.one;
+            _atlasSettingsHeader.pivot = new Vector2(.5f, 1);
+            _atlasSettingsHeader.anchoredPosition = Vector2.zero;
+            _atlasSettingsHeader.sizeDelta = new Vector2(0, 108);
+            _atlasSettingsBody = AtlasUi.Scroll(_atlasSettingsPanel, "SettingsContent", out var scroll, 18);
+            AtlasUi.Fill((RectTransform)scroll.transform, 0, 108);
             _atlasSettingsPanel.anchorMin = _atlasSettingsPanel.anchorMax = _atlasSettingsPanel.pivot = new Vector2(.5f, .5f);
         }
 
         AtlasUi.Clear(_atlasSettingsBody);
-        _atlasCountdown = null;
-        AtlasUi.Heading(_atlasSettingsBody, "Настройки", () => { if (_pending) Revert(); SetOpen(false); });
-        var tabs = CompactSettingsRow("Tabs", 36);
+        AtlasUi.Clear(_atlasSettingsHeader);
+        _atlasCountdown = _atlasScaleValue = _atlasCameraSpeed = null;
+        _atlasAutosave = _atlasExportHistory = null;
+        AtlasUi.Heading(_atlasSettingsHeader, "Настройки", () => { if (_pending) Revert(); SetOpen(false); });
+        var tabs = AtlasUi.Row(_atlasSettingsHeader, "Tabs", 36);
+        tabs.GetComponent<HorizontalLayoutGroup>().childForceExpandWidth = false;
         var currentTab = SettingsTab(tabs, "Экран", 0, 94);
         var controls = SettingsTab(tabs, "Управление", 1, 126);
         if (_section == 1) currentTab = controls;
+        var audio = SettingsTab(tabs, "Звук", 3, 80);
+        if (_section == 3) currentTab = audio;
         if (host)
         {
             var campaign = SettingsTab(tabs, "Кампания", 2, 110);
@@ -71,6 +95,7 @@ public partial class DisplaySettingsUI
         {
             if (_section == 0) DrawScreenSettings();
             else if (_section == 1) DrawControlSettings();
+            else if (_section == 3) DrawAudioSettings();
             else DrawCampaignSettings();
             DrawSettingsFooter(inSession, host);
         }
@@ -83,6 +108,7 @@ public partial class DisplaySettingsUI
 
     private void DrawScreenSettings()
     {
+#if !UNITY_WEBGL || UNITY_EDITOR
         Vector2Int size = _resolutions[_resolutionIndex];
         SettingsStepRow("Resolution", "Разрешение", $"{size.x} × {size.y}",
             () => _resolutionIndex = (_resolutionIndex - 1 + _resolutions.Count) % _resolutions.Count,
@@ -95,6 +121,7 @@ public partial class DisplaySettingsUI
         SettingsButton(apply, "Применить экран…", Apply, 176, true);
 
         AtlasUi.Divider(_atlasSettingsBody, "DisplayDivider");
+#endif
 #if UNITY_STANDALONE
         DrawFrameRateSettings();
 #endif
@@ -102,7 +129,8 @@ public partial class DisplaySettingsUI
         AtlasUi.Text(scale, "Масштаб UI", 16, height: 38);
         SettingsSpacer(scale);
         SettingsButton(scale, "−", () => _uiScale.SetScale(LocalUiScale.Value - .1f), 36);
-        SettingsButton(scale, "100%", () => _uiScale.SetScale(1), 64);
+        _atlasScaleValue = SettingsValue(scale, 56);
+        SettingsButton(scale, "Сбросить", () => _uiScale.SetScale(1), 94);
         SettingsButton(scale, "+", () => _uiScale.SetScale(LocalUiScale.Value + .1f), 36);
     }
 
@@ -170,15 +198,55 @@ public partial class DisplaySettingsUI
     }
 #endif
 
+    private void DrawAudioSettings()
+    {
+        var row = CompactSettingsRow("BurmaldaVolume", 44);
+        AtlasUi.Width(AtlasUi.Text(row, "Громкость бурмалды"), 165);
+        var area = AtlasUi.Panel(row, "BurmaldaVolumeSlider", Color.clear, true);
+        area.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1;
+        var track = AtlasUi.Panel(area, "Track", AtlasUi.Raised, true);
+        AtlasUi.Fill(track, 8, 16, 8, 16);
+        track.GetComponent<Image>().raycastTarget = false;
+        var handleArea = AtlasUi.Node(area, "HandleArea");
+        AtlasUi.Fill(handleArea, 8, 0, 8, 0);
+        var handle = AtlasUi.Panel(handleArea, "Handle", AtlasUi.Action, true);
+        handle.sizeDelta = new Vector2(18, -12);
+        var slider = area.gameObject.AddComponent<Slider>();
+        slider.handleRect = handle;
+        slider.targetGraphic = handle.GetComponent<Image>();
+        slider.maxValue = 100;
+        slider.wholeNumbers = true;
+        slider.SetValueWithoutNotify(MimicChestAudio.Volume);
+
+        var value = SettingsValue(row, 54);
+        value.text = $"{MimicChestAudio.Volume}%";
+        var actions = CompactSettingsRow("AudioActions");
+        var preview = SettingsButton(actions, "Проверить звук", () =>
+        {
+            var playback = _inputBlocker.GetComponent<MimicChestAudio>() ??
+                _inputBlocker.AddComponent<MimicChestAudio>();
+            playback.StopAll();
+            playback.Play(MimicChestAudio.Cue.WildThird, .86f);
+        }, 155);
+        preview.interactable = MimicChestAudio.Volume > 0;
+        slider.onValueChanged.AddListener(level =>
+        {
+            MimicChestAudio.SetVolume((int)level);
+            value.text = $"{MimicChestAudio.Volume}%";
+            preview.interactable = level > 0;
+        });
+    }
+
     private void DrawControlSettings()
     {
         AtlasUi.Text(_atlasSettingsBody,
-            "ЛКМ — инструмент · ПКМ / Esc — завершить\nWASD — камера · F1 — вид камеры\nПКМ по токену — свойства",
-            16, height: 90);
+            "Камера • WASD — движение, F1 — вид камеры\nПоле • ЛКМ — применить активный инструмент\nТокены • ПКМ по фигуре — свойства\nВыход из инструмента • Esc или ПКМ",
+            16, height: 106);
         var speed = CompactSettingsRow("CameraSpeed");
         AtlasUi.Text(speed, "Скорость камеры", 16, height: 38);
         SettingsSpacer(speed);
         SettingsButton(speed, "−", () => LocalControls.SetCameraSpeed(LocalControls.CameraSpeed - .1f), 36);
+        _atlasCameraSpeed = SettingsValue(speed, 56);
         SettingsButton(speed, "+", () => LocalControls.SetCameraSpeed(LocalControls.CameraSpeed + .1f), 36);
         var actions = CompactSettingsRow("ControlActions");
         SettingsButton(actions, LocalControls.TokenHover ? "Убрать подсказки" : "Показать подсказки",
@@ -201,20 +269,44 @@ public partial class DisplaySettingsUI
                     SceneFileStore.MovementPolicy == policy, height: 36);
             }
         }
-        var preferences = AtlasUi.Row(_atlasSettingsBody, "CampaignPreferences", 38, 8);
-        AtlasUi.Button(preferences, "Автосохранение", () =>
+        _atlasAutosave = CampaignPreference("Автосохранение", () =>
         {
             var fog = FogManager.Instance;
-            if (fog != null) SceneFileStore.SetCampaignPreferences(!fog.Autosave, fog.SaveWithHistory);
-        }, height: 38);
-        AtlasUi.Button(preferences, "История тумана в экспорте", () =>
+            if (SceneFileStore.HasCampaign && fog != null)
+                SceneFileStore.SetCampaignPreferences(!fog.Autosave, fog.SaveWithHistory);
+        });
+        _atlasExportHistory = CampaignPreference("История тумана в экспорте", () =>
         {
             var fog = FogManager.Instance;
-            if (fog != null) SceneFileStore.SetCampaignPreferences(fog.Autosave, !fog.SaveWithHistory);
-        }, height: 38);
+            if (SceneFileStore.HasCampaign && fog != null)
+                SceneFileStore.SetCampaignPreferences(fog.Autosave, !fog.SaveWithHistory);
+        });
         var files = CompactSettingsRow("CampaignFiles");
         SettingsButton(files, "Сохранить сессию…", () => { SetOpen(false); SceneFileStore.SaveCampaignDialog(); }, 173);
         SettingsButton(files, "Загрузить сессию…", () => { SetOpen(false); SceneFileStore.LoadCampaignDialog(); }, 173);
+    }
+
+    private Button CampaignPreference(string caption, UnityAction toggle)
+    {
+        var row = CompactSettingsRow(caption);
+        AtlasUi.Text(row, caption);
+        SettingsSpacer(row);
+        return SettingsButton(row, "Недоступно", toggle, 108);
+    }
+
+    private static void UpdateCampaignPreference(Button button, bool canEdit, bool value)
+    {
+        if (button == null) return;
+        button.interactable = canEdit;
+        button.GetComponentInChildren<Text>().text = canEdit ? (value ? "Включено" : "Выключено") : "Недоступно";
+    }
+
+    private static Text SettingsValue(Transform row, float width)
+    {
+        var text = AtlasUi.Text(row, "");
+        text.alignment = TextAnchor.MiddleCenter;
+        AtlasUi.Width(text, width);
+        return text;
     }
 
     private void DrawSettingsFooter(bool inSession, bool host)

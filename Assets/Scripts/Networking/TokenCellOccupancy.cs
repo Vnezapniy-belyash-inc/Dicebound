@@ -4,6 +4,7 @@ using System.Collections.Generic;
 public sealed class TokenCellOccupancy
 {
     private readonly Dictionary<(int X, int Y), int> _counts = new();
+    public int Count(int x, int y) => _counts.TryGetValue((x, y), out int count) ? count : 0;
     public bool IsOccupied(int x, int y) => _counts.ContainsKey((x, y));
     public bool TryOccupy(int x, int y)
     {

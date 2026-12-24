@@ -21,6 +21,106 @@ public class DiceboundTokenLabelTests
         _token = new GameObject("Display token");
     }
 
+#if UNITY_EDITOR_WIN
+    [Test]
+    public void LssOnlyOffersUnclaimedCharactersAndReservesMasterAssignments()
+    {
+        var type = Type.GetType("LssPrototypeSession, Assembly-CSharp", true);
+        _token.SetActive(false);
+        var session = _token.AddComponent(type);
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var tokens = (System.Collections.IDictionary)type.GetField("_tokenBindings", flags).GetValue(session);
+        var owners = (System.Collections.IDictionary)type.GetField("_playerBindings", flags).GetValue(session);
+        bool Available(string id, string profile) =>
+            (bool)type.GetMethod("Available", flags).Invoke(session, new object[] { id, profile });
+        Assert.IsTrue(Available("a", "alice"));
+        tokens.Add("a", "reserved");
+        Assert.IsFalse(Available("a", "alice"));
+        void Assign(string id) => type.GetMethod("GiveAccess", flags).Invoke(session, new object[] { id, "alice" });
+        Assign("a");
+        Assert.IsFalse(Available("a", "bob"));
+        Assert.IsTrue(Available("b", "alice"));
+        Assert.IsTrue(Available("b", "bob"));
+        Assert.IsTrue(Available("a", "alice"));
+        tokens.Add("b", "second");
+        Assign("b");
+        var keys = (System.Collections.IDictionary)type.GetField("_sheetKeys", flags).GetValue(session);
+        Assert.AreEqual(2, owners.Count);
+        Assert.AreNotEqual(keys["a"], keys["b"]);
+        Assert.IsFalse(Available("b", "bob"));
+        type.GetMethod("RemoveAccess", flags).Invoke(session, new object[] { "a" });
+        Assert.IsFalse(keys.Contains("a"));
+        Assert.AreEqual("alice", owners["b"]);
+        type.GetMethod("Disconnect", flags).Invoke(session, null);
+        Assert.AreEqual(0, tokens.Count);
+        Assert.AreEqual(0, keys.Count);
+        Assert.AreEqual(0, owners.Count);
+        Assert.IsTrue(Available("b", "bob"));
+    }
+
+    [TestCase(0, 25, 16, true, true)]
+    [TestCase(26, 25, 16, false, true)]
+    [TestCase(8, 25, -1, true, false)]
+    public void LssChecksHealthAndArmorIndependently(int current, int max, int armor, bool hpValid, bool armorValid)
+    {
+        var type = Type.GetType("LssPrototypeSession, Assembly-CSharp", true);
+        var method = type.GetMethod("ApplySnapshot", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+        var snapshot = method.GetParameters()[0].ParameterType.GetMethod("Parse", new[] { typeof(string) })
+            .Invoke(null, new object[] { $"{{'hp':{{'current':{current},'max':{max}}},'ac':{armor}}}" });
+        var data = Activator.CreateInstance(method.GetParameters()[1].ParameterType);
+        var args = new object[] { snapshot, data, null, null };
+        method.Invoke(null, args);
+        Assert.AreEqual(hpValid, args[2]);
+        Assert.AreEqual(armorValid, args[3]);
+    }
+#endif
+
+    [Test]
+    public void SelectionGraphicRendersUnderMenusWithoutBlockingClicks()
+    {
+        var type = Type.GetType("DiceDragHandler, Assembly-CSharp", true);
+        _token.SetActive(false);
+        var drag = _token.AddComponent(type);
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var overlay = (Transform)type.GetProperty("BoardOverlay", flags).GetValue(drag);
+        try
+        {
+            type.GetMethod("DrawSelectionFrame", flags).Invoke(drag, new object[] { new Rect(10, 10, 100, 100), 3f, Color.cyan });
+            Assert.Less(overlay.GetComponent<Canvas>().sortingOrder, 0);
+            var graphic = overlay.GetComponentInChildren<UnityEngine.UI.Graphic>();
+            Assert.IsFalse(graphic.raycastTarget);
+            Assert.IsNotNull(graphic.GetComponent<CanvasRenderer>());
+            Canvas.ForceUpdateCanvases();
+            Assert.AreEqual(16, graphic.canvasRenderer.GetMesh().vertexCount);
+        }
+        finally { UnityEngine.Object.DestroyImmediate(overlay.gameObject); }
+    }
+
+    [Test]
+    public void RouteSkipsCoveredDotsAndSplitsLineAtTokenEdges()
+    {
+        var type = Type.GetType("DiceDragHandler, Assembly-CSharp", true);
+        _token.SetActive(false);
+        var drag = _token.AddComponent(type);
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var overlay = (Transform)type.GetProperty("BoardOverlay", flags).GetValue(drag);
+        try
+        {
+            var masks = (System.Collections.Generic.List<Rect>)type.GetField("_routeMasks", flags).GetValue(drag);
+            masks.Add(new Rect(30, 0, 40, 100));
+            type.GetMethod("DrawRouteDot", flags).Invoke(drag, new object[] { new Vector3(50, 50, 1), Color.white });
+            Assert.AreEqual(0, overlay.childCount);
+            type.GetMethod("DrawRouteLine", flags).Invoke(drag, new object[] {
+                new Vector3(0, 50, 1), new Vector3(100, 50, 1), Color.white });
+            Canvas.ForceUpdateCanvases();
+            var mesh = overlay.GetComponentInChildren<CanvasRenderer>().GetMesh();
+            Assert.AreEqual(16, mesh.vertexCount);
+            foreach (var vertex in mesh.vertices)
+                Assert.IsTrue(vertex.x <= 30.001f || vertex.x >= 69.999f);
+        }
+        finally { UnityEngine.Object.DestroyImmediate(overlay.gameObject); }
+    }
+
     private Rect Project()
     {
         var arguments = new object[] { _camera, _token.transform,

@@ -33,6 +33,7 @@ public sealed partial class SceneEditor : MonoBehaviour
     private string _beforeStroke;
     private SavedFog _beforeFog;
     private int _revision, _receivedRevision = -1;
+    internal int GeometryRevision => _revision;
     private int _pendingRevisionAck = -1;
     private Vector3 _lastOrigin;
     private Quaternion _lastRotation;

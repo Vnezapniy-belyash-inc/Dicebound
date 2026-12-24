@@ -20,6 +20,130 @@ public class DiceboundAtlasPlayerMenuTests
         _type.GetMethod("BuildUIInternal",Private).Invoke(_ui,null);
     }
     [TearDown] public void Cleanup(){UnityEngine.Object.DestroyImmediate(_root);if(_previousEvents==null&&EventSystem.current!=null)UnityEngine.Object.DestroyImmediate(EventSystem.current.gameObject);}
+#if UNITY_EDITOR_WIN || UNITY_WEBGL
+    [Test]
+    public void CharacterMenuExpandsInlineAndCollapsesWithoutRoomData()
+    {
+        _root.SetActive(true);
+        Field<RectTransform>("_nativeRoot").gameObject.SetActive(true);
+        _type.GetMethod("NativeBuildPlayerMenu", Private).Invoke(_ui, null);
+        var menu = Field<RectTransform>("_nativePlayerContent");
+        var header = menu.Find("Button Мой персонаж").GetComponent<Button>();
+        var options = menu.Find("CharacterOptions");
+        Assert.AreEqual(header.transform.GetSiblingIndex() + 1, options.GetSiblingIndex());
+        Assert.AreEqual(options.GetSiblingIndex() + 1, menu.Find("Button Журнал и чат").GetSiblingIndex());
+        Assert.IsNull(menu.Find("Button Кубики"));
+        Assert.IsFalse(options.gameObject.activeSelf);
+        header.onClick.Invoke();
+        Assert.IsTrue(options.gameObject.activeSelf);
+        CollectionAssert.AreEqual(new[] { "Открыть лист персонажа LSS", "Открыть лист персонажа Dicebound",
+            "Привязать персонажа к токену" }, options.GetComponentsInChildren<Button>(true)
+            .Select(button => button.GetComponentInChildren<Text>(true).text).ToArray());
+        header.onClick.Invoke();
+        Assert.IsFalse(options.gameObject.activeSelf);
+    }
+#endif
+    [TestCase(1600, 120)]
+    [TestCase(1600, 256)]
+    [TestCase(640, 256)]
+    [TestCase(420, 0)]
+    public void TrayFitsTableAndTogglesIndependentlyOfSidebar(int width, int left)
+    {
+        var table = Field<RectTransform>("_nativeRoot");
+        table.anchorMax = table.anchorMin = Vector2.zero;
+        table.sizeDelta = new Vector2(width, 900);
+        _type.GetMethod("LayoutDiceTray", Private).Invoke(_ui, new object[] { (float)left });
+        var tray = Field<RectTransform>("_trayPanel");
+        var toggle = Field<Button>("_trayToggle");
+        var face = toggle.transform.Find("Forest/D20").GetComponent<Graphic>();
+        Assert.AreEqual("dicebound-d20", face.GetType().GetField("key").GetValue(face));
+        Assert.IsFalse(tray.gameObject.activeSelf);
+        toggle.onClick.Invoke();
+        Assert.IsTrue(tray.gameObject.activeSelf);
+        var buttons = Field<Button[]>("_trayItems");
+        CollectionAssert.AreEqual(new[] { "Die_d4", "Die_d6", "Die_d8", "Die_d10", "Die_d100", "Die_d12", "Die_d20", "ClearDice" },
+            buttons.Select(b => b.name).ToArray());
+        CollectionAssert.AreEqual(new[] { "10", "%" }, tray.GetComponentsInChildren<Text>(true).Select(t => t.text).ToArray());
+        Assert.IsNotNull(buttons[7].GetComponentInChildren<RawImage>(true).texture);
+        Assert.LessOrEqual(left + 16 + tray.anchoredPosition.x + tray.rect.width, width);
+        foreach (var b in buttons)
+        {
+            var rect = (RectTransform)b.transform;
+            Assert.GreaterOrEqual(rect.rect.width, 44);
+            Assert.LessOrEqual(rect.anchoredPosition.x + rect.rect.width, tray.rect.width);
+            Assert.LessOrEqual(-rect.anchoredPosition.y + rect.rect.height, tray.rect.height);
+        }
+        toggle.onClick.Invoke();
+        Assert.IsFalse(tray.gameObject.activeSelf);
+        buttons[7].onClick.Invoke();
+        Assert.IsFalse(Field<GameObject>("_confirmPanel").activeSelf);
+    }
+
+    [TestCase(true, false, true, true)]
+    [TestCase(true, true, true, false)]
+    [TestCase(true, false, false, false)]
+    [TestCase(false, false, true, false)]
+    [TestCase(false, true, true, false)]
+    public void OnlyHostWithoutDiceMayConfirmSceneClear(bool host, bool own, bool others, bool expected)
+    {
+        var check = _type.GetMethod("MayClearOtherDice", BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.AreEqual(expected, check.Invoke(null, new object[] { host, own, others }));
+    }
+
+    [TestCase(49, 1, true)]
+    [TestCase(50, 1, false)]
+    [TestCase(49, 2, false)]
+    [TestCase(10, 40, true)]
+    [TestCase(11, 40, false)]
+    public void DiceLimitIncludesWholeHand(int existing, int group, bool expected)
+    {
+        var check = Type.GetType("DiceManager, Assembly-CSharp", true)
+            .GetMethod("Fits", BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.AreEqual(expected, check.Invoke(null, new object[] { existing, group }));
+    }
+
+    [Test]
+    public void TrayClickSpawnsOneDiePerPressAndKeepsTrayOpen()
+    {
+        var managerType = Type.GetType("DiceManager, Assembly-CSharp", true);
+        var singleton = managerType.GetProperty("Instance");
+        var previous = singleton.GetValue(null);
+        var manager = _root.AddComponent(managerType);
+        var dice = (System.Collections.IList)managerType.GetProperty("ActiveDice").GetValue(manager);
+        var random = UnityEngine.Random.state;
+        try
+        {
+            singleton.SetValue(null, manager);
+            Field<Button>("_trayToggle").onClick.Invoke();
+            var buttons = Field<Button[]>("_trayItems");
+            int count = 0;
+            foreach (int i in new[] { 0, 1, 1, 2, 3, 4, 5, 6 })
+            {
+                buttons[i].onClick.Invoke();
+                Assert.AreEqual(++count, dice.Count);
+                var die = (Component)dice[count - 1];
+                Assert.AreEqual(buttons[i].name.Substring(4),
+                    die.GetType().GetProperty("DieType").GetValue(die).ToString());
+                Assert.IsFalse((bool)die.GetType().GetProperty("IsRolling").GetValue(die));
+                Assert.IsTrue(Field<RectTransform>("_trayPanel").gameObject.activeSelf);
+            }
+            for (int i = count; i < 51; ++i) buttons[1].onClick.Invoke();
+            Assert.AreEqual(50, dice.Count);
+        }
+        finally
+        {
+            singleton.SetValue(null, previous);
+            UnityEngine.Random.state = random;
+            foreach (Component die in dice)
+            {
+                foreach (var renderer in die.GetComponentsInChildren<MeshRenderer>())
+                    UnityEngine.Object.DestroyImmediate(renderer.sharedMaterial);
+                UnityEngine.Object.DestroyImmediate(die.GetComponent<MeshCollider>().sharedMesh);
+                UnityEngine.Object.DestroyImmediate(die.gameObject);
+            }
+        }
+    }
+
     [Test] public void NativeRootReplacesLegacyBuildersAndStartsHidden(){
         Assert.That(Field<RectTransform>("_nativeRoot").gameObject.activeSelf,Is.False);
         Assert.That(_type.GetMethod("BuildLeftSidebar",Private),Is.Null);

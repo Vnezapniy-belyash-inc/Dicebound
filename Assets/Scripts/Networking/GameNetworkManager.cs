@@ -109,6 +109,9 @@ public class GameNetworkManager : MonoBehaviour
 
     public bool ShutdownRequested { get; private set; }
     public bool LastStartedAsHost { get; private set; }
+    private string _hostLobbyId;
+    internal string HostLobbyId => _networkManager != null && _networkManager.IsHost &&
+        !_networkManager.ShutdownInProgress && !ShutdownRequested ? _hostLobbyId : null;
 
     public bool StartHost()
     {
@@ -117,7 +120,11 @@ public class GameNetworkManager : MonoBehaviour
         SceneFileStore.BeginHostSession();
         ShutdownRequested = false;
         bool started = _networkManager != null && _networkManager.StartHost();
-        if (started) LastStartedAsHost = true;
+        if (started)
+        {
+            LastStartedAsHost = true;
+            _hostLobbyId = System.Guid.NewGuid().ToString("N");
+        }
         return started;
     }
 
@@ -126,7 +133,11 @@ public class GameNetworkManager : MonoBehaviour
         ConfigureTransport();
         ShutdownRequested = false;
         bool started = _networkManager != null && _networkManager.StartClient();
-        if (started) LastStartedAsHost = false;
+        if (started)
+        {
+            LastStartedAsHost = false;
+            _hostLobbyId = null;
+        }
         return started;
     }
 

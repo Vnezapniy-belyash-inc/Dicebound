@@ -8,7 +8,7 @@ public sealed partial class MovementReviewUI : MonoBehaviour
 {
     private static TokenController _token;
     private static MovementReviewUI _instance;
-    private static int _request;
+    private static int _request, _requestMembers;
     private static bool _approval, _hostOpen;
     private static float _deadline;
     private Vector2 _scroll;
@@ -36,10 +36,10 @@ public sealed partial class MovementReviewUI : MonoBehaviour
         overlay.GetComponent<Image>().color = Color.clear; _blocker.SetActive(false);
     }
 
-    public static void Show(TokenController token, int request, bool approval)
+    public static void Show(TokenController token, int request, bool approval, int members = 1)
     {
         if (_token != null && _token.IsSpawned) _token.AnswerMovement(_request, false);
-        _token = token; _request = request; _approval = approval; _deadline = Time.unscaledTime + 30;
+        _token = token; _request = request; _approval = approval; _requestMembers = members; _deadline = Time.unscaledTime + 30;
     }
     public static void Complete(TokenController token, int request)
     { if (_token == token && _request == request) _token = null; }

@@ -114,15 +114,18 @@ public sealed partial class MimicChestWindow
             }
     }
 
-    private void RevealWilds(int[,] grid, int column, int prior)
+    private int RevealWilds(int[,] grid, int column, int prior)
     {
+        int revealed = 0;
         for (int row = 0; row < Rows; row++)
         {
             if (grid[row, column] != MimicChestRules.Wild || MimicChestRules.IsCaptured(prior, row, column)) continue;
             _wildRevealed[row, column] = Time.unscaledTime;
             _wildTiles[row, column].gameObject.SetActive(true);
             _wildTiles[row, column].localScale = Vector3.one * .65f;
+            revealed++;
         }
+        return revealed;
     }
 
     private void UpdateWilds(float now)
@@ -154,24 +157,46 @@ public sealed partial class MimicChestWindow
         if (big)
             foreach (var spark in _sparks) spark.enabled = true;
 
+        if (receipt.payout > 0)
+            _audio.Play(big ? MimicChestAudio.Cue.BigWin : MimicChestAudio.Cue.Win, .83f);
+        else if (!wildLanded && !receipt.startedBonus && !receipt.endedBonus)
+            _audio.Play(MimicChestAudio.Cue.NoPayout, .63f);
+
+        int lastLine = -1;
+        int previousCount = 0;
+        float nextTick = 0;
         for (float t = 0; t < duration && _modal.activeInHierarchy; t += Time.unscaledDeltaTime)
         {
             UpdateWilds(Time.unscaledTime);
             if (lines > 0)
             {
                 int index = Mathf.Min(lines - 1, Mathf.FloorToInt(t / PaylineBeat));
+                if (index != lastLine)
+                {
+                    if (index > 0) _audio.Play(MimicChestAudio.Cue.WinningLine, .58f);
+                    lastLine = index;
+                }
                 float phase = Mathf.Clamp01(t / PaylineBeat - index);
                 ShowPayline(receipt.lengths, ActivePayline(receipt.lengths, index), phase);
                 float progress = Mathf.Clamp01(t / (duration * .75f));
                 int count = Mathf.RoundToInt(receipt.payout * (1 - Mathf.Pow(1 - progress, 2)));
                 _winDigits.text = "+" + count;
+                if (count != previousCount && t >= nextTick)
+                {
+                    _audio.Play(MimicChestAudio.Cue.PayoutTick, .43f);
+                    nextTick = t + .095f;
+                }
+                previousCount = count;
                 if (big) ScatterSparks(t / duration, true);
             }
             yield return null;
         }
         ClearEffects();
-        if (!_modal.activeInHierarchy || !receipt.endedBonus) yield break;
+        if (!_modal.activeInHierarchy) yield break;
+        if (receipt.startedBonus) _audio.Play(MimicChestAudio.Cue.FreeSpinsTrigger, .88f);
+        if (!receipt.endedBonus) yield break;
 
+        _audio.Play(MimicChestAudio.Cue.FreeSpinsResult, .88f);
         _shade.enabled = true;
         _featurePlate.gameObject.SetActive(true);
         _headline.text = "ИТОГИ ФРИСПИНОВ";
@@ -186,9 +211,15 @@ public sealed partial class MimicChestWindow
         plate.pivot = Vector2.one * .5f;
         plate.anchoredPosition = new Vector2(670, -578);
         foreach (var spark in _sparks) spark.enabled = true;
+        bool rewardPlayed = false;
         for (float t = 0; _modal.activeInHierarchy && !_resultAcknowledged;
              t += Time.unscaledDeltaTime)
         {
+            if (skin != null && !rewardPlayed && t >= 1.65f)
+            {
+                _audio.Play(MimicChestAudio.Cue.SkinReward, .66f);
+                rewardPlayed = true;
+            }
             float appear = Mathf.Clamp01(t / .35f);
             float bounce = Mathf.Sin(appear * Mathf.PI);
             plate.localScale = Vector3.one * (Mathf.Lerp(.85f, 1, appear) + .09f * bounce);

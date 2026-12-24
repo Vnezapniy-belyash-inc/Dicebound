@@ -22,6 +22,7 @@ public sealed class NetworkDragPreview : MonoBehaviour
     private bool _hasCommit;
     private int _commitTick;
     private Vector3 _commitPosition;
+    private Quaternion _commitRotation;
     private Quaternion _rotation;
     private float _deadline;
     private NetworkDragTransform _networkTransform;
@@ -172,6 +173,13 @@ public sealed class NetworkDragPreview : MonoBehaviour
         _visual.SetPositionAndRotation(position, _rotation);
     }
 
+    internal void Tumble(float angle)
+    {
+        if (!IsDragging) return;
+        _rotation = Quaternion.AngleAxis(angle, new Vector3(.7f, .3f, 1)) * _rotation;
+        _visual.rotation = _rotation;
+    }
+
     public void WaitForFinish(int gesture)
     {
         if (!IsActive || Gesture != gesture) return;
@@ -200,13 +208,14 @@ public sealed class NetworkDragPreview : MonoBehaviour
         return _throwBody;
     }
 
-    public void CompletePhysicalThrow(int gesture, int tick, Vector3 position)
+    public void CompletePhysicalThrow(int gesture, int tick, Vector3 position, Quaternion rotation)
     {
         if (_throwBody == null || Gesture != gesture) return;
         _hasCommit = true;
         _commitTick = tick;
         _commitPosition = position;
-        _deadline = Time.unscaledTime + 5f;
+        _commitRotation = rotation;
+        _deadline = Time.unscaledTime + .45f;
     }
 
     public void Complete(int gesture, int tick, Vector3 position, Quaternion rotation, bool isServer)
@@ -226,13 +235,25 @@ public sealed class NetworkDragPreview : MonoBehaviour
     {
         if (!IsActive) return;
         bool committed = _hasCommit && _networkTransform != null && _networkTransform.HasCommit(_commitTick, _commitPosition);
+        if (!committed && _hasCommit && _throwBody != null)
+        {
+            committed = (transform.position - _commitPosition).sqrMagnitude <= .000004f &&
+                Quaternion.Angle(transform.rotation, _commitRotation) <= .2f;
+            if (!committed && Time.unscaledTime >= _deadline)
+            {
+                // A reliable final pose is sufficient if the transform update was coalesced.
+                transform.SetPositionAndRotation(_commitPosition, _commitRotation);
+                committed = true;
+            }
+        }
         if (committed)
         {
             Stop();
             return;
         }
-        // NetworkTransform may have changed the real root since Update; the local visual is independent.
-        _visual.localScale = transform.lossyScale;
+        // Once launched, leave the simulated collider's transform to the Rigidbody.
+        if (_throwBody == null && _visual.localScale != transform.lossyScale)
+            _visual.localScale = transform.lossyScale;
         foreach (var pair in _renderers)
         {
             if (pair.Source == null || pair.Copy == null) continue;
@@ -243,7 +264,7 @@ public sealed class NetworkDragPreview : MonoBehaviour
         }
     }
 
-    public bool HasTimedOut => IsActive && Time.unscaledTime > _deadline;
+    public bool HasTimedOut => IsActive && !(_throwBody != null && _hasCommit) && Time.unscaledTime > _deadline;
 
     public void Stop()
     {

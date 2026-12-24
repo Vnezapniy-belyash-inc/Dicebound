@@ -34,6 +34,7 @@ public sealed partial class MimicChestWindow : MonoBehaviour
     private readonly RawImage[,] _symbols = new RawImage[Rows + 1, Columns];
     private readonly RawImage[,] _winFrames = new RawImage[Rows, Columns];
     private GameObject _modal;
+    private MimicChestAudio _audio;
     private RectTransform _chestRect;
     private RawImage _leverReady, _leverPulled;
     private Button _spinButton;
@@ -59,7 +60,14 @@ public sealed partial class MimicChestWindow : MonoBehaviour
         MimicChestSession.Instance.SpinRejected += RejectSpin;
         MimicChestSession.Instance.ProfileChanged += RefreshProfile;
     }
-    private void RejectSpin() { _requestDeadline = 0; _spinning = false; if (_spinButton != null) RefreshBalance(); }
+    private void RejectSpin()
+    {
+        bool wasWaiting = _requestDeadline > 0;
+        _requestDeadline = 0;
+        _spinning = false;
+        if (wasWaiting) _audio?.Play(MimicChestAudio.Cue.Denied);
+        if (_spinButton != null) RefreshBalance();
+    }
     private UnityEngine.UI.Outline _leverOutline;
 
     private float _requestDeadline;
@@ -98,7 +106,7 @@ public sealed partial class MimicChestWindow : MonoBehaviour
             _queuedGrants = 0;
         }
         if (_spinning && _requestDeadline > 0 && Time.unscaledTime > _requestDeadline)
-        { _requestDeadline = 0; _spinning = false; RefreshBalance(); }
+            RejectSpin();
 
     }
 
@@ -107,6 +115,7 @@ public sealed partial class MimicChestWindow : MonoBehaviour
     private void OnDisable()
     {
         InputSystem.onEvent -= ReadKeyboardEvent;
+        _audio?.StopAll();
         ResetCode();
     }
 
@@ -152,6 +161,7 @@ public sealed partial class MimicChestWindow : MonoBehaviour
         if (EventSystem.current == null)
             new GameObject("EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule));
         _modal.SetActive(true);
+        _audio.Play(MimicChestAudio.Cue.Open, .78f);
         RefreshProfile();
     }
 
@@ -236,6 +246,8 @@ public sealed partial class MimicChestWindow : MonoBehaviour
         _modal = UiModalScope.Wrap(chest.gameObject, close);
         _modal.GetComponent<Canvas>().sortingOrder = ForegroundOrder;
         _modal.GetComponent<UiModalScope>().dismiss = Close;
+        _audio = _modal.AddComponent<MimicChestAudio>();
+        _audio.Preload();
         BuildEffects(chest);
         BuildHelp(chest);
         _grid = MimicChestSession.Instance.LocalProfile?.receipt?.Grid() ?? MimicChestRules.Roll(_random);
@@ -261,8 +273,8 @@ public sealed partial class MimicChestWindow : MonoBehaviour
         if (_spinning || !MimicChestSession.Instance.CanSpin) return;
         _requestDeadline = Time.unscaledTime + 8;
         _spinning = true;
-        if (!MimicChestSession.Instance.Spin()) _spinning = false;
-        RefreshBalance();
+        if (!MimicChestSession.Instance.Spin()) RejectSpin();
+        else RefreshBalance();
     }
 
     private IEnumerator Spin(MimicChestSession.Receipt receipt, int[,] result)
@@ -273,6 +285,7 @@ public sealed partial class MimicChestWindow : MonoBehaviour
         _collectionPanel.gameObject.SetActive(false);
         _helpPanel.gameObject.SetActive(false);
         _spinButton.interactable = _leverButton.interactable = false;
+        _audio.StartReels(receipt.free);
         var belts = new int[Columns][];
         for (int column = 0; column < Columns; column++)
         {
@@ -291,8 +304,9 @@ public sealed partial class MimicChestWindow : MonoBehaviour
         const float firstStop = 0.72f;
         const float stopInterval = 0.17f;
         const float leverHold = 0.23f;
+        const float lastStop = firstStop + (Columns - 1) * stopInterval;
         int stopped = 0;
-        while (elapsed < firstStop + (Columns - 1) * stopInterval)
+        while (true)
         {
             _leverReady.enabled = elapsed >= leverHold;
             _leverPulled.enabled = elapsed < leverHold;
@@ -301,16 +315,17 @@ public sealed partial class MimicChestWindow : MonoBehaviour
                 float progress = Mathf.Clamp01(elapsed / (firstStop + column * stopInterval));
                 DrawBelt(column, belts[column], progress);
             }
-            while (stopped < Columns && elapsed >= firstStop + stopped * stopInterval)
-                RevealWilds(result, stopped++, receipt.before);
+            while (stopped < Columns && (elapsed >= lastStop || elapsed >= firstStop + stopped * stopInterval))
+                RevealReel(result, stopped++, receipt);
+            _audio.UpdateReelGain(Columns - stopped, lastStop - elapsed);
             UpdateWilds(Time.unscaledTime);
+            if (stopped == Columns) break;
             yield return null;
-            elapsed += Time.unscaledDeltaTime;
+            elapsed = Mathf.Min(lastStop, elapsed + Time.unscaledDeltaTime);
         }
 
         _grid = result;
         ShowGrid();
-        while (stopped < Columns) RevealWilds(result, stopped++, receipt.before);
         _leverReady.enabled = true;
         _leverPulled.enabled = false;
         if (_modal.activeInHierarchy) yield return Present(receipt);
@@ -320,6 +335,12 @@ public sealed partial class MimicChestWindow : MonoBehaviour
         RefreshProfile();
         if (receipt.endedBonus && _modal.activeInHierarchy && _spinButton.interactable)
             _spinButton.Select();
+    }
+
+    private void RevealReel(int[,] result, int column, MimicChestSession.Receipt receipt)
+    {
+        _audio.ReelStopped(column, Columns - column - 1);
+        _audio.WildsLanded(RevealWilds(result, column, receipt.before), receipt.free);
     }
 
     private void DrawBelt(int column, int[] belt, float progress)

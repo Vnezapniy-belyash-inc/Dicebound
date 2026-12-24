@@ -5,13 +5,17 @@ using UnityEngine.UI;
 /// <summary>Native atlas widgets. All screens are built from these containers, not legacy HUD prefabs.</summary>
 public static class AtlasUi
 {
-    public static readonly Color Forest = new Color(.075f,.19f,.145f,1);
-    public static readonly Color Paper = new Color(251/255f,245/255f,231/255f,1);
-    public static readonly Color Raised = new Color(.93f,.88f,.77f,1);
-    public static readonly Color Ink = new Color(.10f,.24f,.19f,1);
-    public static readonly Color Muted = new Color(.38f,.43f,.33f,1);
-    public static readonly Color Copper = new Color(.66f,.39f,.20f,1);
+    public static readonly Color Forest = Rgb(0x16382F);
+    public static readonly Color Action = Rgb(0x285846);
+    public static readonly Color Paper = Rgb(0xFAF4E8);
+    public static readonly Color Raised = Rgb(0xEDE3CE);
+    public static readonly Color Ink = Rgb(0x202E29);
+    public static readonly Color Muted = Rgb(0x58645B);
+    public static readonly Color Copper = Rgb(0xC8A365);
+    public static readonly Color Danger = Rgb(0x963D32);
     public static readonly Color Light = new Color(.96f,.93f,.83f,1);
+    private static Color Rgb(int rgb) => new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
+
     private static Font _body;
 #if !UNITY_WEBGL || UNITY_EDITOR
     private static Font _title;
@@ -167,8 +171,8 @@ public static class AtlasUi
         var content=Column(viewport,"Content",padding);content.anchorMin=new Vector2(0,1);content.anchorMax=Vector2.one;content.pivot=new Vector2(.5f,1);content.sizeDelta=Vector2.zero;
         content.gameObject.AddComponent<ContentSizeFitter>().verticalFit=ContentSizeFitter.FitMode.PreferredSize;
         scroll.viewport=viewport;scroll.content=content;scroll.horizontal=false;scroll.movementType=ScrollRect.MovementType.Clamped;scroll.scrollSensitivity=30;
-        var track=Panel(root,"ScrollTrack",new Color(.4f,.4f,.25f,.10f));track.anchorMin=new Vector2(1,0);track.anchorMax=Vector2.one;track.pivot=Vector2.one;track.sizeDelta=new Vector2(4,-16);track.anchoredPosition=new Vector2(-3,-8);
-        var handle=Panel(track,"Handle",new Color(.64f,.49f,.29f,.7f));Fill(handle);var bar=track.gameObject.AddComponent<Scrollbar>();bar.handleRect=handle;bar.targetGraphic=handle.GetComponent<Image>();bar.direction=Scrollbar.Direction.BottomToTop;scroll.verticalScrollbar=bar;scroll.verticalScrollbarVisibility=ScrollRect.ScrollbarVisibility.AutoHide;
+        var track=Panel(root,"ScrollTrack",Raised);track.anchorMin=new Vector2(1,0);track.anchorMax=Vector2.one;track.pivot=Vector2.one;track.sizeDelta=new Vector2(4,-16);track.anchoredPosition=new Vector2(-3,-8);
+        var handle=Panel(track,"Handle",Copper);Fill(handle);var bar=track.gameObject.AddComponent<Scrollbar>();bar.handleRect=handle;bar.targetGraphic=handle.GetComponent<Image>();bar.direction=Scrollbar.Direction.BottomToTop;scroll.verticalScrollbar=bar;scroll.verticalScrollbarVisibility=ScrollRect.ScrollbarVisibility.AutoHide;
         root.gameObject.AddComponent<AtlasPlayerMenuFocus>().Initialize(viewport,content);return content;
     }
     public static Text Text(Transform parent,string value,int size=16,Color? color=null,bool title=false,float height=30)
@@ -178,15 +182,15 @@ public static class AtlasUi
         t.font.RequestCharactersInTexture(value??"",size,t.fontStyle);t.alignment=TextAnchor.MiddleLeft;t.horizontalOverflow=HorizontalWrapMode.Wrap;t.verticalOverflow=VerticalWrapMode.Truncate;Height(t,height);return t;
     }
     public static Text Paragraph(Transform parent,string value,int size=15){var text=Text(parent,value,size,height:28);var el=text.GetComponent<LayoutElement>();el.minHeight=28;el.preferredHeight=-1;text.verticalOverflow=VerticalWrapMode.Overflow;return text;}
-    public static Button Button(Transform parent,string label,UnityAction action,bool primary=false,float height=40,bool dark=false,string icon=null)
+    public static Button Button(Transform parent,string label,UnityAction action,bool primary=false,float height=36,bool dark=false,string icon=null,bool danger=false)
     {
         if(label=="×")return CloseButton(parent,action,dark);
-        var rt=Panel(parent,"Button "+label,primary?new Color(.17f,.34f,.28f):dark?Color.white:new Color(1,.98f,.94f));
-        VttUiSkin.Surface(rt.GetComponent<Image>(),rt.GetComponent<Image>().color,5,false);
+        var rt=Panel(parent,"Button "+label,danger?Danger:primary?Action:dark?Color.white:Paper);
+        VttUiSkin.Surface(rt.GetComponent<Image>(),rt.GetComponent<Image>().color,3,false);
         if(!dark)rt.gameObject.AddComponent<AtlasGradient>();
         var b=rt.gameObject.AddComponent<Button>();b.targetGraphic=rt.GetComponent<Image>();Height(b,height);
-        var t=Text(rt,label,14,primary||dark?Light:Ink,height:height);Fill(t.rectTransform,icon==null?12:37,3,10,3);
-        var edge=Node(rt,"Border");Fill(edge);var border=edge.gameObject.AddComponent<AtlasBorder>();border.radius=5;border.color=dark?new Color(.52f,.58f,.48f,.35f):new Color(.77f,.70f,.57f,1);border.raycastTarget=false;edge.gameObject.AddComponent<LayoutElement>().ignoreLayout=true;
+        var t=Text(rt,label,16,primary||dark||danger?Light:Ink,height:height);Fill(t.rectTransform,icon==null?12:37,3,10,3);
+        var edge=Node(rt,"Border");Fill(edge);var border=edge.gameObject.AddComponent<AtlasBorder>();border.radius=3;border.color=dark?new Color(.52f,.58f,.48f,.35f):new Color(.77f,.70f,.57f,1);border.raycastTarget=false;edge.gameObject.AddComponent<LayoutElement>().ignoreLayout=true;
         var c=b.colors;c.highlightedColor=new Color(.86f,.83f,.73f);c.selectedColor=new Color(.80f,.79f,.65f);c.pressedColor=new Color(.68f,.71f,.56f);c.disabledColor=new Color(.6f,.6f,.6f,.5f);c.fadeDuration=.14f;
         if(dark){c.normalColor=new Color(.89f,.87f,.72f,.03f);c.highlightedColor=new Color(.72f,.77f,.64f,.14f);c.selectedColor=c.highlightedColor;c.pressedColor=new Color(.72f,.77f,.64f,.24f);}
         b.colors=c;
@@ -203,16 +207,20 @@ public static class AtlasUi
         var colors=button.colors;colors.normalColor=active?new Color(.14f,.29f,.23f):Color.clear;
         colors.highlightedColor=active?new Color(.19f,.36f,.28f):new Color(.90f,.84f,.73f);
         colors.selectedColor=colors.normalColor;colors.pressedColor=new Color(.77f,.69f,.55f);button.colors=colors;
-        button.GetComponentInChildren<Text>().color=active?Light:Ink;
+        var caption = button.GetComponentInChildren<Text>();
+        caption.color = active ? Light : Ink;
+        const string prefix = "✓ ";
+        if (active && !caption.text.StartsWith(prefix)) caption.text = prefix + caption.text;
+        if (!active && caption.text.StartsWith(prefix)) caption.text = caption.text.Substring(prefix.Length);
         var icon=button.transform.Find("Icon");if(icon!=null)icon.GetComponent<Image>().color=active?Light:Ink;
     }
-    public static InputField Input(Transform parent,string value,string placeholder=null,bool multiline=false,float height=40)
+    public static InputField Input(Transform parent,string value,string placeholder=null,bool multiline=false,float height=36)
     {
-        var rt=Panel(parent,"Input",new Color(1,.98f,.945f));var edge=Node(rt,"Border");Fill(edge);var border=edge.gameObject.AddComponent<AtlasBorder>();border.radius=4;border.color=new Color(.74f,.66f,.51f);border.raycastTarget=false;edge.gameObject.AddComponent<LayoutElement>().ignoreLayout=true;var f=rt.gameObject.AddComponent<InputField>();Height(f,height);
-        var text=Text(rt,value,15,height:height);Fill(text.rectTransform,10,5,10,5);text.alignment=multiline?TextAnchor.UpperLeft:TextAnchor.MiddleLeft;
+        var rt=Panel(parent,"Input",new Color(1,.98f,.945f));var edge=Node(rt,"Border");Fill(edge);var border=edge.gameObject.AddComponent<AtlasBorder>();border.radius=3;border.color=Copper;border.raycastTarget=false;edge.gameObject.AddComponent<LayoutElement>().ignoreLayout=true;var f=rt.gameObject.AddComponent<InputField>();f.targetGraphic=rt.GetComponent<Image>();Height(f,height);
+        var text=Text(rt,value,16,height:height);Fill(text.rectTransform,10,5,10,5);text.alignment=multiline?TextAnchor.UpperLeft:TextAnchor.MiddleLeft;
         f.textComponent=text;f.text=value;f.lineType=multiline?InputField.LineType.MultiLineNewline:InputField.LineType.SingleLine;
         if(placeholder!=null){
-            var p=Text(rt,placeholder,14,Muted,height:height);Fill(p.rectTransform,10,5,10,5);
+            var p=Text(rt,placeholder,16,Muted,height:height);Fill(p.rectTransform,10,5,10,5);
             // Assigning InputField.placeholder does not refresh its visibility. Initialize
             // the Graphic now so a later layout/font callback need not disable it mid-rebuild.
             p.enabled=string.IsNullOrEmpty(f.text);f.placeholder=p;
@@ -249,7 +257,7 @@ public static class AtlasUi
     }
     public static void Heading(Transform parent,string title,UnityAction close)
     {
-        var heading=Row(parent,"Heading",43);Text(heading,title,25,title:true,height:43);CloseButton(heading,close);Divider(parent,"HeadingDivider");
+        var heading=Row(parent,"Heading",43);Text(heading,title,26,title:true,height:43);CloseButton(heading,close);Divider(parent,"HeadingDivider");
     }
     public static Button CloseButton(Transform parent,UnityAction close,bool dark=false)
     {
@@ -263,17 +271,53 @@ public static class AtlasUi
         var caption=Text(rt,"×",26,dark?Light:Muted,height:36);caption.alignment=TextAnchor.MiddleCenter;Fill(caption.rectTransform);
         var colors=b.colors;colors.normalColor=Color.clear;colors.highlightedColor=dark?new Color(1,1,1,.14f):new Color(.65f,.42f,.22f,.14f);colors.selectedColor=colors.highlightedColor;colors.pressedColor=new Color(.65f,.42f,.22f,.25f);colors.fadeDuration=.14f;b.colors=colors;if(close!=null)b.onClick.AddListener(close);return b;
     }
-    public static Button CompactDie(Transform parent,DieType type,UnityAction action)
+    public static Button TrayButton(Transform parent, string name, UnityAction action)
     {
-        var button=Button(parent,type==DieType.d100?"d%":type.ToString(),action,height:38,dark:true);
-        var text=button.GetComponentInChildren<Text>();text.fontSize=16;text.fontStyle=FontStyle.Normal;text.alignment=TextAnchor.MiddleCenter;Fill(text.rectTransform,4,2,4,2);Width(button,48);return button;
+        var node = Panel(parent, name, Color.white);
+        var button = node.gameObject.AddComponent<Button>();
+        button.targetGraphic = node.GetComponent<Image>();
+        var colors = button.colors;
+        colors.normalColor = new Color(1, 1, 1, .045f);
+        colors.highlightedColor = new Color(1, .92f, .72f, .18f);
+        colors.selectedColor = colors.normalColor;
+        colors.pressedColor = new Color(1, .92f, .72f, .3f);
+        colors.fadeDuration = .08f;
+        button.colors = colors;
+        button.targetGraphic.CrossFadeColor(colors.normalColor, 0, true, true);
+        button.onClick.AddListener(action);
+        return button;
     }
-    public static Button DiceButton(Transform parent,DieType type,UnityAction action,bool dark=false)
+
+    public static Button DiceButton(Transform parent, DieType type, UnityAction action)
     {
-        var button=Button(parent,type.ToString(),action,height:50,dark:dark);var caption=button.GetComponentInChildren<Text>();caption.fontSize=12;caption.fontStyle=FontStyle.Normal;caption.alignment=TextAnchor.MiddleCenter;caption.horizontalOverflow=HorizontalWrapMode.Overflow;caption.verticalOverflow=VerticalWrapMode.Truncate;Fill(caption.rectTransform,2,30,2,3);
-        var icon=Node(button.transform,"DieIcon");icon.anchorMin=icon.anchorMax=new Vector2(.5f,1);icon.pivot=new Vector2(.5f,1);icon.sizeDelta=new Vector2(22,22);icon.anchoredPosition=new Vector2(0,-5);
-        var sprite=VttUiSkin.Icon(type==DieType.d100?"fa6-solid--percent":"mdi--dice-"+type+"-outline");if(sprite!=null){var image=icon.gameObject.AddComponent<Image>();image.sprite=sprite;image.preserveAspect=true;image.color=dark?Light:Ink;image.raycastTarget=false;}else{var glyph=icon.gameObject.AddComponent<AtlasGlyph>();glyph.key="die";glyph.color=dark?Light:Ink;glyph.raycastTarget=false;}return button;
+        var button = TrayButton(parent, "Die_" + type, action);
+        var icon = Node(button.transform, "DieIcon");
+        icon.anchorMin = icon.anchorMax = new Vector2(.5f, .5f);
+        icon.sizeDelta = new Vector2(40, 40);
+        Graphic graphic;
+        if (type is DieType.d10 or DieType.d100)
+        {
+            var outline = icon.gameObject.AddComponent<AtlasGlyph>();
+            outline.key = "ten-sided";
+            graphic = outline;
+            var mark = Text(icon, type == DieType.d10 ? "10" : "%", 15, Light);
+            mark.fontStyle = FontStyle.Bold;
+            mark.alignment = TextAnchor.MiddleCenter;
+            mark.raycastTarget = false;
+            Fill(mark.rectTransform);
+        }
+        else
+        {
+            var image = icon.gameObject.AddComponent<Image>();
+            image.sprite = VttUiSkin.Icon("mdi--dice-" + type + "-outline");
+            image.preserveAspect = true;
+            graphic = image;
+        }
+        graphic.color = Light;
+        graphic.raycastTarget = false;
+        return button;
     }
+
     public static void Select(Button b,bool active,bool dark=false)
     {
         if(b==null)return;

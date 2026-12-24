@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using UnityEngine.Scripting;
 #endif
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 public sealed partial class ScenePropEditor
@@ -65,14 +66,19 @@ public sealed partial class ScenePropEditor
         var tabs = AtlasUi.Row(_panelContent, "Вкладки", 34);
         AtlasUi.Button(tabs, "Каталог", () => ShowObjects(false), primary: !_showSceneObjects, height: 34);
         AtlasUi.Button(tabs, $"На карте ({_state.objects.Length})", () => ShowObjects(true), primary: _showSceneObjects, height: 34);
-        if (_placement != null)
+        if (HasPlacement)
         {
             AtlasUi.Text(_panelContent, "ЛКМ ставит копию. ПКМ или Esc завершает расстановку.", 13, height: 40);
             AtlasUi.Button(_panelContent, "Выбор и перемещение", CancelPlacement, height: 34);
         }
         else if (Selected == null)
             AtlasUi.Text(_panelContent, "Выберите картинку или щёлкните по объекту на карте.", 13, height: 38);
-        else BuildInspector();
+        else
+        {
+            if (_selection.Count == 1) BuildInspector();
+            else AtlasUi.Text(_panelContent, $"Выбрано объектов: {_selection.Count}", height: 28);
+            AtlasUi.Button(_panelContent, "Повторить набор", StartRepeatSet, height: 34);
+        }
 
         if (_showSceneObjects)
         {
@@ -80,8 +86,13 @@ public sealed partial class ScenePropEditor
             {
                 int index = i;
                 var button = AtlasUi.Button(_panelContent, $"{i + 1}. {NameOf(_state.objects[i])}",
-                    () => { _selected = index; _placement = null; RefreshInspector(); }, primary: index == _selected, height: 32);
-                button.GetComponentInChildren<Text>().horizontalOverflow = HorizontalWrapMode.Overflow;
+                    () =>
+                    {
+                        _placement = null;
+                        _repeatSet = null;
+                        SelectObject(index, ControlHeld, Keyboard.current?.shiftKey.isPressed == true);
+                    }, primary: _selection.Contains(index), height: 36);
+                button.GetComponentInChildren<Text>().horizontalOverflow = HorizontalWrapMode.Wrap;
             }
             return;
         }
@@ -132,7 +143,7 @@ public sealed partial class ScenePropEditor
         var layers = AtlasUi.Row(_panelContent, "Слой", 32, 5);
         AtlasUi.Button(layers, "Ниже", () => ShiftLayer(-1), height: 32).interactable = _selected > 0;
         AtlasUi.Button(layers, "Выше", () => ShiftLayer(1), height: 32).interactable = _selected < _state.objects.Length - 1;
-        AtlasUi.Button(layers, "Удалить", RemoveSelected, height: 32);
+        AtlasUi.Button(layers, "Удалить", RemoveSelected, height: 32, danger: true);
     }
 
     private static void AddField(Transform row, string label, float value, Action<float> changed)
@@ -183,7 +194,9 @@ public sealed partial class ScenePropEditor
         if (Selected == null || next < 0 || next >= _state.objects.Length) return;
         var objects = (SceneProp[])_state.objects.Clone();
         (objects[_selected], objects[next]) = (objects[next], objects[_selected]);
-        _selected = next;
+        ClearSelection();
+        _selection.Add(next);
+        _rangeAnchor = _selected = next;
         Commit(objects);
     }
 
@@ -192,7 +205,7 @@ public sealed partial class ScenePropEditor
         if (Selected == null) return;
         var objects = new List<SceneProp>(_state.objects);
         objects.RemoveAt(_selected);
-        _selected = -1;
+        ClearSelection();
         Commit(objects.ToArray());
     }
 
@@ -307,7 +320,8 @@ public sealed partial class ScenePropEditor
                 bytes ??= texture.EncodeToPNG();
                 _placement = existing ?? new ScenePropImage { id = entry.Id, name = entry.Name, png = Convert.ToBase64String(bytes) };
                 _placementImageSize = new Vector2(texture.width, texture.height);
-                _selected = -1;
+                ClearSelection();
+                _repeatSet = null;
             }
             finally { if (entry.Resource == null) Destroy(texture); }
             RefreshInspector();
@@ -318,6 +332,8 @@ public sealed partial class ScenePropEditor
     private void CancelPlacement()
     {
         _placement = null;
+        _repeatSet = null;
+        _showPlacementPreview = false;
         RefreshInspector();
     }
 
@@ -360,23 +376,71 @@ public sealed partial class ScenePropEditor
     private void OnGUI()
     {
         if (Event.current.type != EventType.Repaint || !_editing || !GameplayInputGate.AllowsImGuiOverlays) return;
-        var prop = _preview ?? Selected;
         var camera = Camera.main;
-        if (prop == null || camera == null) return;
-        var half = prop.size / 2;
-        Vector3 a = ScreenPoint(camera, prop, -half);
-        Vector3 b = ScreenPoint(camera, prop, new Vector2(half.x, -half.y));
-        Vector3 c = ScreenPoint(camera, prop, half);
-        Vector3 d = ScreenPoint(camera, prop, new Vector2(-half.x, half.y));
+        if (camera == null) return;
+
+        Color old = GUI.color;
+        try
+        {
+            if (_gesture == Gesture.Select && _gestureMoved)
+            {
+                Rect frame = SelectionFrame;
+                GUI.color = new Color(.78f, .64f, .4f, .18f);
+                GUI.DrawTexture(new Rect(frame.xMin, Screen.height - frame.yMax, frame.width, frame.height),
+                    Texture2D.whiteTexture);
+                GUI.color = AtlasUi.Copper;
+                DrawFrame(new Vector2(frame.xMin, frame.yMin), new Vector2(frame.xMax, frame.yMin),
+                    new Vector2(frame.xMax, frame.yMax), new Vector2(frame.xMin, frame.yMax));
+            }
+
+            foreach (int index in _selection)
+            {
+                if (index >= _state.objects.Length) continue;
+                if (_movePreview != null)
+                {
+                    GUI.color = new Color(1f, 1f, 1f, .45f);
+                    DrawPropFrame(camera, _state.objects[index], Vector2.zero, false);
+                }
+
+                GUI.color = new Color(.99f, .83f, .44f);
+                var prop = _movePreview != null ? _movePreview[index]
+                    : index == _selected && _preview != null ? _preview : _state.objects[index];
+                DrawPropFrame(camera, prop, Vector2.zero, _selection.Count == 1 && !HasPlacement);
+            }
+            if (_showPlacementPreview && _repeatSet != null)
+            {
+                GUI.color = new Color(.70f, .94f, .81f, .9f);
+                foreach (var prop in _repeatSet) DrawPropFrame(camera, prop, _placementPointer, false);
+            }
+        }
+        finally { GUI.color = old; }
+    }
+
+    private void DrawPropFrame(Camera camera, SceneProp prop, Vector2 offset, bool handles)
+    {
+        Vector2 half = prop.size / 2;
+        Vector3 Point(float x, float y) =>
+            camera.WorldToScreenPoint(World(prop.position + offset + Rotate(new Vector2(x, y), prop.angle)));
+        Vector3 a = Point(-half.x, half.y);
+        Vector3 b = Point(half.x, half.y);
+        Vector3 c = Point(half.x, -half.y);
+        Vector3 d = Point(-half.x, -half.y);
         if (a.z <= 0 || b.z <= 0 || c.z <= 0 || d.z <= 0) return;
+        DrawFrame(a, b, c, d);
+        if (!handles) return;
+        Vector3 resize = Handle(camera, prop, false);
         Vector3 rotate = Handle(camera, prop, true);
-        var old = GUI.color;
-        GUI.color = new Color(.99f, .83f, .44f);
-        Line(a, b); Line(b, c); Line(c, d); Line(d, a);
         Line((a + b) / 2, rotate);
-        GUI.DrawTexture(new Rect(c.x - 6, Screen.height - c.y - 6, 12, 12), Texture2D.whiteTexture);
+        GUI.DrawTexture(new Rect(resize.x - 6, Screen.height - resize.y - 6, 12, 12), Texture2D.whiteTexture);
         GUI.DrawTexture(new Rect(rotate.x - 6, Screen.height - rotate.y - 6, 12, 12), Texture2D.whiteTexture);
-        GUI.color = old;
+    }
+
+    private static void DrawFrame(Vector2 a, Vector2 b, Vector2 c, Vector2 d)
+    {
+        Line(a, b);
+        Line(b, c);
+        Line(c, d);
+        Line(d, a);
     }
 
     private static void Line(Vector2 from, Vector2 to)

@@ -14,9 +14,6 @@ public interface IDice
     /// <summary>Сброс состояния перед броском (без приложения физики).</summary>
     void StartRoll();
 
-    /// <summary>Бросок с приложением физических сил.</summary>
-    void Roll();
-
     /// <summary>Rigidbody кубика.</summary>
     Rigidbody Rigidbody { get; }
 

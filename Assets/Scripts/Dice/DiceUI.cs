@@ -20,9 +20,9 @@ public partial class DiceUI : MonoBehaviour
     public InputField ScaleInput => _scaleInput;
     public float ToolsPanelPixelWidth => _nativeRoot!=null&&_nativeRoot.gameObject.activeInHierarchy?AtlasLeft*_canvas.scaleFactor:0;
     public float SessionHeaderPixelHeight => _nativeHeader!=null&&_nativeRoot.gameObject.activeInHierarchy?_nativeHeader.rect.height*_canvas.scaleFactor:0;
-    private GameObject _topBarGO,_bottomPanelGO,_logPanelGO,_confirmPanel;
+    private GameObject _topBarGO,_logPanelGO,_confirmPanel;
     private Text _movementRequestsText,_confirmTitle,_confirmBody;
-    private Button _movementRequestsButton,_confirmAccept;
+    private Button _movementRequestsButton,_confirmAccept,_confirmCancel;
     private GridManager _gridManager;
     private readonly List<DieResult> _lastResults=new();
     private bool _trackingRoll,_subscribedToMT;
@@ -118,7 +118,7 @@ public partial class DiceUI : MonoBehaviour
         AtlasCloseContext();
         _nativeRoot.gameObject.SetActive(true); _nativeBuiltRole=false; _nativeMenuOpen=true;
         _nativeInitKey=null;  _nativeTool=0;
-        _nativeHost=IsLocalHost(); _bottomPanelGO.SetActive(_nativeHost);
+        _nativeHost=IsLocalHost(); CloseDiceTray();
         _logPanelGO.SetActive(false);_confirmPanel.SetActive(false);UpdateAtlasNativeUi();
         ConnectSessionFeed();
     }
@@ -126,6 +126,7 @@ public partial class DiceUI : MonoBehaviour
     public void HideGamePanels()
     {
         DisconnectSessionFeed();
+        CloseDiceTray();
         SelectDefaultTool(); AtlasCloseContext();if(_nativeRoot!=null)_nativeRoot.gameObject.SetActive(false);
         if(_confirmPanel!=null)_confirmPanel.SetActive(false);
     }
@@ -151,9 +152,10 @@ public partial class DiceUI : MonoBehaviour
     public void ConfirmAction(string title, string detail, System.Action action)
     {
         if (_confirmPanel == null || action == null) return;
+        _confirmCancel.GetComponentInChildren<Text>(true).text = "Отмена";
         _confirmTitle.text = title;
         _confirmBody.text = detail;
-        _confirmAccept.GetComponentInChildren<Text>().text = "Подтвердить";
+        _confirmAccept.GetComponentInChildren<Text>(true).text = "Подтвердить";
         _confirmAccept.onClick.RemoveAllListeners();
         _confirmAccept.onClick.AddListener(() => {
             _confirmPanel.SetActive(false);
@@ -208,66 +210,58 @@ public partial class DiceUI : MonoBehaviour
         DiceManager.Instance.SpawnDieAt(type, x, z);
     }
 
-    void RollAll()
+    private static bool MayClearOtherDice(bool host, bool own, bool others) => host && !own && others;
+
+    private void OnDiceTrash()
     {
-        if (DiceManager.Instance == null) return;
-        int active = DiceManager.Instance.ActiveDice.Count;
-        if (active == 0)
+        if (TrayBlocked) return;
+        CloseDiceTray();
+        var nm = NetworkManager.Singleton;
+        ulong player = nm != null ? nm.LocalClientId : 0;
+        var dice = FindObjectsByType<NetworkDice>(FindObjectsInactive.Include);
+        bool hasOwn = DiceManager.Instance != null && DiceManager.Instance.LiveCount > 0;
+        bool hasOthers = false;
+        foreach (var die in dice)
         {
-            ShowToolNotice("Нет кубиков.", TableNoticeKind.Warning);
+            if (!die.IsSpawned) continue;
+            if (NetworkPermissions.CanDespawnDice(player, die)) hasOwn = true;
+            else hasOthers = true;
+        }
+        if (hasOwn)
+        {
+            ClearTableDice(false);
             return;
         }
-        _lastResults.Clear();
-        _trackingRoll = true;
-        _rollingCount = active;
-        DiceManager.Instance.RollAll();
-        UpdateResultText();
+        if (!MayClearOtherDice(nm != null && nm.IsHost, hasOwn, hasOthers))
+        {
+            ShowToolNotice("У вас нет кубиков на столе.");
+            return;
+        }
+        ConfirmAction("Удалить все кубики со сцены?",
+            "Своих кубиков на столе нет. Вы удалите все кубики всех игроков на этой сцене. Журнал бросков сохранится. Отменить удаление нельзя.",
+            () => { if (nm != null && nm == NetworkManager.Singleton && nm.IsHost) ClearTableDice(true); });
+        _confirmAccept.GetComponentInChildren<Text>(true).text = "Да, удалить все";
+        _confirmCancel.GetComponentInChildren<Text>(true).text = "Нет";
     }
 
-    void ClearAll()
+    private void ClearTableDice(bool everyone)
     {
         var nm = NetworkManager.Singleton;
-        bool isHost = nm != null && nm.IsHost;
-        ulong localClientId = nm != null ? nm.LocalClientId : 0;
-        bool hostHasOwnDice = isHost && NetworkPermissions.HostHasSpawnedDice(localClientId);
-
-        // Удаляем сетевые кубики (права: IsSpawner; хост без своих — все)
-        var netDice = FindObjectsByType<NetworkDice>(FindObjectsInactive.Exclude);
-        foreach (var nd in netDice)
+        if (everyone && (nm == null || !nm.IsHost)) return;
+        if (nm != null)
         {
-            if (!NetworkPermissions.ShouldDeleteDiceInClearAll(nd, localClientId, isHost, hostHasOwnDice))
-                continue;
-
-            if (!nd.TryGetComponent<NetworkObject>(out var no) || !no.IsSpawned)
-                continue;
-
-            if (nm != null && nm.IsServer)
-                no.Despawn();
-            else
-                SendDespawnRequest(no.NetworkObjectId);
+            foreach (var die in FindObjectsByType<NetworkDice>(FindObjectsInactive.Include))
+            {
+                if (!die.IsSpawned || (!everyone && !NetworkPermissions.CanDespawnDice(nm.LocalClientId, die)))
+                    continue;
+                if (nm.IsServer) die.NetworkObject.Despawn();
+                else SendDespawnRequest(die.NetworkObjectId);
+            }
         }
-
-        // Удаляем локальные кубики
-        if (DiceManager.Instance != null)
-            DiceManager.Instance.ClearAll();
-
+        if (DiceManager.Instance != null) DiceManager.Instance.ClearAll();
         _lastResults.Clear();
         _trackingRoll = false;
         _rollingCount = 0;
-        // Логи НЕ чистим!
-        UpdateResultText();
-    }
-
-    void ConfirmDiceClear()
-    {
-        var nm = NetworkManager.Singleton;
-        bool hostClearsAll = nm != null && nm.IsHost &&
-            !NetworkPermissions.HostHasSpawnedDice(nm.LocalClientId);
-        ConfirmAction(hostClearsAll ? "Убрать все кубики?" : "Убрать мои кубики?",
-            hostClearsAll
-                ? "На столе нет ваших кубиков. Как DM вы удалите кубики всех игроков. Отменить удаление нельзя."
-                : "Ваши кубики будут удалены со стола. Журнал бросков сохранится. Отменить удаление нельзя.",
-            ClearAll);
     }
 
     private static void SendDespawnRequest(ulong netId)
@@ -292,12 +286,16 @@ public partial class DiceUI : MonoBehaviour
 
         string who = !string.IsNullOrEmpty(ownerNickname) ? ownerNickname
             : PlayerColors.GetNickname(throwerId) ?? $"P{throwerId}";
-        string logLine = $"{System.DateTime.Now:HH:mm:ss}  [{who}] {DieTypeName(type)}={result}";
+        string shown = DisplayRoll(type, result);
+        string logLine = $"{System.DateTime.Now:HH:mm:ss}  [{who}] {DieTypeName(type)}={shown}";
         AddFeedRow(DateTime.UtcNow.Ticks, logLine, true);
         JournalResultRecorded?.Invoke(DieTypeName(type), result, throwerId);
-        ShowRollNotice(who, $"{DieTypeName(type)} = {result}", throwerId);
+        ShowRollNotice(who, $"{DieTypeName(type)} = {shown}", throwerId);
         Debug.Log($"[Dice] Remote: {who} rolled {dieTypeName}: {result}");
     }
+
+    private static string DisplayRoll(DieType type, int value) =>
+        type == DieType.d100 && value == 0 ? "00" : value.ToString();
 
     static DieType ParseDieType(string name)
     {
@@ -331,14 +329,23 @@ public partial class DiceUI : MonoBehaviour
     {
         if (!_trackingRoll || _rollingCount > 0 || _lastResults.Count == 0) return;
         _trackingRoll = false;
+        if (_lastResults.Count == 2 && _lastResults.Exists(r => r.type == DieType.d10) &&
+            _lastResults.Exists(r => r.type == DieType.d100))
+        {
+            int tens = _lastResults.Find(r => r.type == DieType.d100).value;
+            int units = _lastResults.Find(r => r.type == DieType.d10).value;
+            _lastResults.Clear();
+            _lastResults.Add(new DieResult { type = DieType.d100, value = DiceLabelSetup.Percentile(tens, units) });
+        }
         int total = 0;
         foreach (var result in _lastResults) total += result.value;
-        string logLine = $"{System.DateTime.Now:HH:mm:ss}  [{_lastResults.Count}] {string.Join(" + ", _lastResults.ConvertAll(r => $"{DieTypeName(r.type)}={r.value}"))} = {total}";
+        string shown = _lastResults.Count == 1 ? DisplayRoll(_lastResults[0].type, total) : total.ToString();
+        string logLine = $"{System.DateTime.Now:HH:mm:ss}  [{_lastResults.Count}] {string.Join(" + ", _lastResults.ConvertAll(r => $"{DieTypeName(r.type)}={DisplayRoll(r.type, r.value)}"))} = {shown}";
         AddFeedRow(DateTime.UtcNow.Ticks, logLine, true);
         foreach (var result in _lastResults)
             JournalResultRecorded?.Invoke(DieTypeName(result.type), result.value,
                 NetworkManager.Singleton != null ? NetworkManager.Singleton.LocalClientId : 0);
-        string roll = _lastResults.Count == 1 ? $"{DieTypeName(_lastResults[0].type)} = {total}"
+        string roll = _lastResults.Count == 1 ? $"{DieTypeName(_lastResults[0].type)} = {shown}"
             : $"{_lastResults.Count} куб. · сумма {total}";
         ShowToolNotice("Бросок · " + roll, TableNoticeKind.Roll);
     }

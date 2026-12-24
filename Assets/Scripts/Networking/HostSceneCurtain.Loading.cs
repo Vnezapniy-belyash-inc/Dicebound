@@ -14,6 +14,7 @@ public partial class HostSceneCurtain
     private Text _loadingSummary, _loadingStatus;
     private Text[] _loadingStages;
     private Button _loadingRetry, _loadingExit;
+    private float _nextManualSyncRetry;
 
     public static bool IsLoadingScreenVisible => Instance != null
         && (Instance._joinStatus != null || IsLocalSynchronizing);
@@ -130,11 +131,15 @@ public partial class HostSceneCurtain
         bool stalled = syncing && (now - _lastProgressAt > 20f
             || map != null && (map.LocalReceiveFailed || map.LocalReceiveCancelled));
         _loadingStatus.text = !syncing ? _joinStatus
+            : map?.LocalReceiveFailed == true ? "Не удалось получить карту. Повторите запрос или выйдите в лобби."
+            : now < _nextManualSyncRetry ? "Запрошено восстановление данных сцены…"
             : stalled ? "Новых данных пока нет. Можно повторить запрос."
             : _curtainDown ? "Мастер готовит сцену. Продолжаем загрузку."
-            : "Синхронизируем сцену. Стол откроется после загрузки всех этапов.";
+            : complete == SyncStageNames.Length ? "Применяем данные сцены…"
+            : "Получаем данные сцены. Стол откроется после синхронизации.";
         bool canLeave = syncing && _joinStatus == null && NetworkManager.Singleton?.IsConnectedClient == true;
         _loadingRetry.gameObject.SetActive(canLeave && stalled);
+        _loadingRetry.interactable = now >= _nextManualSyncRetry;
         _loadingExit.gameObject.SetActive(canLeave);
         var eventSystem = EventSystem.current;
         if (canLeave && eventSystem != null
@@ -155,8 +160,11 @@ public partial class HostSceneCurtain
 
     private void RetryLocalSync()
     {
+        float now = Time.unscaledTime;
+        if (!IsLocalSynchronizing || now < _nextManualSyncRetry) return;
+        _nextManualSyncRetry = now + 3;
         LateJoinSync.RequestSynchronizationRetry();
-        _lastProgressAt = Time.unscaledTime;
+        _lastProgressAt = now;
         _nextLoadingRefresh = 0f;
         UpdateLoadingScreen();
     }

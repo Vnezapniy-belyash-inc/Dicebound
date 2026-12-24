@@ -28,6 +28,47 @@ mergeInto(LibraryManager.library, {
     picker.click();
   },
 
+
+  PickDiceboundTokenPortrait: function (callback, maxBytes) {
+    var picker = document.createElement('input');
+    picker.type = 'file';
+    picker.accept = 'image/png,image/jpeg,.png,.jpg,.jpeg';
+    picker.style.display = 'none';
+    document.body.appendChild(picker);
+
+    var reply = function (pointer, length) {
+      {{{ makeDynCall('vii', 'callback') }}}(pointer, length);
+    };
+    picker.addEventListener('cancel', function () {
+      picker.remove();
+      reply(0, 0);
+    }, { once: true });
+    picker.addEventListener('change', function () {
+      var file = picker.files[0];
+      picker.remove();
+      if (!file) { reply(0, 0); return; }
+      if (file.size === 0) { reply(0, -1); return; }
+      if (file.size > maxBytes) { reply(0, -2); return; }
+
+      file.arrayBuffer().then(function (buffer) {
+        var pointer = _malloc(buffer.byteLength);
+        if (!pointer) { reply(0, -1); return; }
+        try {
+          HEAPU8.set(new Uint8Array(buffer), pointer);
+          reply(pointer, buffer.byteLength);
+        } finally {
+          _free(pointer);
+        }
+      }, function () { reply(0, -1); });
+    }, { once: true });
+    try {
+      if (typeof picker.showPicker === 'function') picker.showPicker();
+      else picker.click();
+    } catch (error) {
+      picker.remove();
+      reply(0, -1);
+    }
+  },
   SyncDiceboundMapObjectCatalog__deps: ['$FS'],
   SyncDiceboundMapObjectCatalog: function () {
     FS.syncfs(false, function (error) {

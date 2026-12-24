@@ -10,7 +10,7 @@ public partial class DmPanelUI
     {
         if(!IsLocalHost||_panel==null)return;
         ScenePropEditor.Instance?.Close();
-        DiceUI.Instance?.AtlasCloseContext();CharacterSheetUI.Instance?.SetSheetVisible(false);_panel.SetActive(true);ShowPage(Mathf.Clamp(page,0,8));
+        DiceUI.Instance?.AtlasCloseContext();CharacterSheetUI.Instance?.SetSheetVisible(false);_panel.SetActive(true);ShowPage(Mathf.Clamp(page,0,_pages.Length-1));
     }
     private void BuildAtlasWorkspace()
     {
@@ -23,12 +23,20 @@ public partial class DmPanelUI
         var close=AtlasUi.Button(header,"×",Hide,dark:true);AtlasUi.Place((RectTransform)close.transform,858,10,44,40);
         var nav=AtlasUi.Column(panel,"WorkspaceSections",12,6);nav.gameObject.AddComponent<Image>().color=AtlasUi.Raised;
         nav.anchorMin=Vector2.zero;nav.anchorMax=new Vector2(0,1);nav.offsetMin=Vector2.zero;nav.offsetMax=new Vector2(180,-62);
-        _pages=new GameObject[9];_tabs=new Image[9];var titles=new[]{"Карта","Игроки","Бой","Токены","Сцена","Туман","Статблоки","Справочник","Бурмалда"};
+        var titles=new[]{"Карта","Игроки","Бой","Токены","Сцена","Туман","Статблоки","Справочник","Бурмалда"
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+            ,"LSS"
+#endif
+        };
+        _pages=new GameObject[titles.Length];_tabs=new Image[titles.Length];
         for(int i=0;i<titles.Length;i++){
             int page=i;var b=AtlasUi.Button(nav,titles[i],()=>ShowPage(page),height:44);_tabs[i]=b.GetComponent<Image>();
             var content=AtlasUi.Scroll(panel,"Workspace "+titles[i],out var scroll,24);var root=(RectTransform)scroll.transform;
             root.anchorMin=Vector2.zero;root.anchorMax=Vector2.one;root.offsetMin=new Vector2(190,10);root.offsetMax=new Vector2(-12,-72);
             var heading=AtlasUi.Text(content,titles[i],27,title:true,height:44);
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+            if (i == 9) { _pages[i] = root.gameObject; BuildLssPage(content); continue; }
+#endif
             if (i == 8) { _pages[i] = root.gameObject; BuildBurmaldaPage(content); continue; }
             var pageRect=AtlasUi.Node(content,"Form "+titles[i]);AtlasUi.Height(pageRect,548);_pages[i]=root.gameObject;
             switch(i){case 0:BuildMapPage(pageRect);break;case 1:BuildPlayersPage(pageRect);break;case 2:BuildInitiativePage(pageRect);break;case 3:BuildTokensPage(pageRect);break;case 4:BuildScenePage(pageRect);break;case 5:BuildFogPage(pageRect);break;case 6:BuildStatBlockPage(pageRect);break;case 7:BuildReferencePage(pageRect);break;}
@@ -94,7 +102,7 @@ public partial class DmPanelUI
     }
     private void UpdateAtlasModifier(int index)
     {
-        if(!int.TryParse(_atlasAbilities[index].text,out int score)||score<1||score>30){_atlasAbilityModifiers[index].text="—";return;}
+        if(!int.TryParse(_atlasAbilities[index].text,out int score)||score<1||score>40){_atlasAbilityModifiers[index].text="—";return;}
         int modifier=Mathf.FloorToInt((score-10)/2f);_atlasAbilityModifiers[index].text=modifier>=0?"+"+modifier:modifier.ToString();
     }
 

@@ -180,7 +180,8 @@ public partial class DiceUI
 
     private void ConnectSessionFeed()
     {
-        var chat = string.IsNullOrEmpty(RelayManager.CurrentJoinCode) ? null : GameNetworkManager.Instance?.Chat;
+        // The roll feed also works at a local table without a Relay join code.
+        var chat = GameNetworkManager.Instance?.Chat;
         if (_chat != chat)
         {
             DisconnectSessionFeed();
@@ -231,7 +232,8 @@ public partial class DiceUI
     {
         _feedFilter.SetIsOnWithoutNotify(_activeFeedFilter == FeedFilter.Rolls);
         _messageFilter.SetIsOnWithoutNotify(_activeFeedFilter == FeedFilter.Messages);
-        _chatComposer.SetActive(_chat != null && _activeFeedFilter != FeedFilter.Rolls);
+        _chatComposer.SetActive(_chat != null && !string.IsNullOrEmpty(RelayManager.CurrentJoinCode) &&
+            _activeFeedFilter != FeedFilter.Rolls);
         foreach (var row in _feedRows)
             row.Object.SetActive(ShowsFeedEntry(row.IsRoll));
         RefreshFeedEmpty();
@@ -406,7 +408,8 @@ public partial class DiceUI
     private void ReceiveChatMessage(LobbyChat.Entry entry)
     {
         string time = new DateTime(entry.Timestamp, DateTimeKind.Utc).ToLocalTime().ToString("HH:mm:ss");
-        AddFeedRow(entry.Timestamp, $"{time}  {entry.Author}", false, entry.Text, entry.Image);
+        AddFeedRow(entry.Timestamp, $"{time}  {entry.Author}", entry.IsRoll, entry.Text, entry.Image);
+        if (entry.IsRoll) return;
         if (NetworkManager.Singleton?.LocalClientId == entry.Sender)
         {
             if (_chatPending)

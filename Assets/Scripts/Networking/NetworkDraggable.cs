@@ -126,7 +126,8 @@ public abstract class NetworkDraggable : NetworkBehaviour
             return;
         }
         if (!_lease.CanControl(client, gesture, Time.unscaledTimeAsDouble)
-            || !ValidDragVector(position) || !ValidDragVector(velocity) || !ValidDragVector(spin))
+            || !ValidDragVector(position) || !ValidDragVector(velocity) || !ValidDragVector(spin)
+            || !cancel && !CanCommitDrag(position))
         {
             RejectFinishRpc(gesture, RpcTarget.Single(client, RpcTargetUse.Temp));
             return;
@@ -203,6 +204,7 @@ public abstract class NetworkDraggable : NetworkBehaviour
     protected virtual bool CanStartServerDrag => true;
     protected virtual bool CanStartLocalDrag => true;
     protected virtual bool CanClientStartDrag(ulong client) => true;
+    protected virtual bool CanCommitDrag(Vector3 position) => true;
     protected abstract void OnServerDragFinished(Vector3 velocity, Vector3 spin, bool cancel);
     protected abstract void OnServerDragAborted();
     protected static bool ValidDragVector(Vector3 value) =>

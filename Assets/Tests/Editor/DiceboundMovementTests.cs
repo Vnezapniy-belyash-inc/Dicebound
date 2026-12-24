@@ -6,6 +6,37 @@ public class DiceboundMovementTests
 {
     private static Type Runtime(string name) => Type.GetType(name + ", Assembly-CSharp", true);
 
+    [TestCase(0, -1)]
+    [TestCase(0, 1)]
+    [TestCase(1, 0)]
+    [TestCase(-1, 0)]
+    [TestCase(1, 1)]
+    public void OpenRouteKeepsDirectHeading(int dx, int dy)
+    {
+        var go = new GameObject("Route grid");
+        go.SetActive(false);
+        try
+        {
+            var grid = go.AddComponent(Runtime("GridManager"));
+            var geometry = Activator.CreateInstance(Runtime("FogVisibility"), Activator.CreateInstance(Runtime("SceneGeometry")));
+            var steps = new System.Collections.Generic.List<byte>();
+            var type = Runtime("TokenCellRoute");
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
+            var cell = new Vector2Int(5, 5);
+            var direction = new Vector2Int(dx, dy);
+            Assert.IsTrue((bool)type.GetMethod("Append", flags).Invoke(null,
+                new object[] { grid, geometry, cell, cell + direction * 4, null, false, steps }));
+            Assert.AreEqual(4, steps.Count);
+            foreach (byte step in steps)
+            {
+                var next = (Vector2Int)type.GetMethod("Next", flags).Invoke(null, new object[] { cell, step });
+                Assert.AreEqual(cell + direction, next);
+                cell = next;
+            }
+        }
+        finally { UnityEngine.Object.DestroyImmediate(go); }
+    }
+
     [TestCase(0,0,0,1,0,1)]
     [TestCase(0,0,0,-1,0,-1)]
     [TestCase(0,0,1,0,1,0)]

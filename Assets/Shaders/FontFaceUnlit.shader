@@ -67,7 +67,8 @@ Shader "MeshokSGovnom/FontFaceUnlit"
                 // Alpha clipping: прозрачный фон отсекается и не пишет в z-буфер
                 clip(result.a - _Cutoff);
                 // Возвращаем с альфой=1 чтобы ZWrite работал корректно
-                return float4(result.rgb, 1.0);
+                float relief = clamp(ddy(result.a) - ddx(result.a) * .35, -1, 1);
+                return float4(saturate(result.rgb + .19 * relief), 1.0);
             }
             ENDHLSL
         }

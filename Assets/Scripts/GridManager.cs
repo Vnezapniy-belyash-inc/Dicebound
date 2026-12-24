@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 using System.Collections.Generic;
 
 /// <summary>
@@ -511,6 +511,8 @@ public class GridManager : MonoBehaviour
     }
 
     // ═══ Занятость клеток ═══
+
+    internal int TokenReservations(Vector2Int cell) => _occupiedCells.Count(cell.x, cell.y);
 
     public bool IsCellOccupied(Vector2Int cell) => _occupiedCells.IsOccupied(cell.x, cell.y);
 

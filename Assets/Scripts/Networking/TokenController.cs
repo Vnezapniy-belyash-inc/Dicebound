@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using Unity.Collections;
 using Unity.Netcode;
@@ -206,6 +207,9 @@ public partial class TokenController : NetworkDraggable
     public bool TryGetScreenRect(Camera camera, out Rect rect)
         => ProjectScreenBounds(camera, portraitQuad != null ? portraitQuad.GetComponent<Renderer>() : null, out rect);
 
+    internal bool TryGetSelectionRect(Camera camera, out Rect rect) =>
+        ProjectScreenBounds(camera, GetComponent<Renderer>(), out rect) || TryGetScreenRect(camera, out rect);
+
     private bool ProjectScreenBounds(Camera camera, Renderer renderer, out Rect rect)
     {
         rect = default;
@@ -255,6 +259,17 @@ public partial class TokenController : NetworkDraggable
     private MasterTokenData _masterData = new() { armorClass = 10, hideHp = true, hideConditions = true };
 
     public bool IsHero => _netHero.Value;
+    private readonly NetworkVariable<FixedString128Bytes> _lssName = new();
+    private readonly NetworkVariable<byte> _lssFields = new();
+    public bool HasLssCharacter => !_lssName.Value.IsEmpty;
+
+    internal void ServerSetLssLabel(string name, bool hp = false, bool armor = false)
+    {
+        if (!IsServer || !IsSpawned) return;
+        _lssName.Value = name == null ? default : new FixedString128Bytes(TokenNameRegistry.Normalize(name));
+        _lssFields.Value = (byte)((hp ? 1 : 0) | (armor ? 2 : 0));
+    }
+
     public string TokenName => _netName.Value.IsEmpty ? (IsHero ? "Герой" : "Токен") : _netName.Value.ToString();
     public string NameBase => string.IsNullOrEmpty(_nameBase) ? TokenName : _nameBase;
     public bool IsHidden => _netHidden.Value;
@@ -348,6 +363,7 @@ public partial class TokenController : NetworkDraggable
 
         if (IsServer)
         {
+            _netMovementPolicy.Value = (int)SceneFileStore.MovementPolicy;
             _netSceneId.Value = new FixedString512Bytes(_localSceneId);
             bool initialized = _hasInitialServerState;
             if (_hasInitialServerState)
@@ -853,6 +869,10 @@ public partial class TokenController : NetworkDraggable
 
     private void Update()
     {
+        if (_rightClickToken == this && (Mouse.current == null ||
+            (Mouse.current.position.ReadValue() - _rightClickPoint).sqrMagnitude > 25f))
+            _rightClickToken = null;
+        if (IsSpawned) TickBoardRoute();
         UpdateCasinoSkin();
         UpdateDragState();
         UpdateMovementRequest();
@@ -1015,6 +1035,8 @@ public partial class TokenController : NetworkDraggable
 
     public override void OnNetworkDespawn()
     {
+        ResetBoardRoute();
+        _locateUntil = 0;
         HideTokenLabel();
         if (IsServer) InitiativeTracker.Instance?.RemoveToken(SceneId);
         _netColor.OnValueChanged -= OnColorChanged;
@@ -1240,6 +1262,8 @@ public partial class TokenController : NetworkDraggable
         if (_activeMenuToken == this) _activeMenuToken = null;
     }
 
+    internal Texture2D PortraitTexture => _portraitTexture;
+
     public byte[] GetPortraitJpg()
     {
         if (_portraitTexture == null) return null;
@@ -1267,6 +1291,9 @@ public partial class TokenController : NetworkDraggable
         HandleTokenPointer();
     }
 
+    private static TokenController _rightClickToken;
+    private static Vector2 _rightClickPoint;
+
     private void HandleTokenPointer()
     {
         if (SceneEditor.IsEditing || FogManager.IsManualEditing) return;
@@ -1282,7 +1309,18 @@ public partial class TokenController : NetworkDraggable
         var mouse = Mouse.current;
         if(DiceUI.Instance?.AtlasInterfaceActive==true)
         {
-            if(mouse!=null&&mouse.rightButton.wasPressedThisFrame)DiceUI.Instance.AtlasInspectToken(this);
+            if (mouse != null && mouse.rightButton.wasPressedThisFrame)
+            {
+                _rightClickToken = this;
+                _rightClickPoint = mouse.position.ReadValue();
+            }
+            if (mouse != null && mouse.rightButton.wasReleasedThisFrame && _rightClickToken == this)
+            {
+                _rightClickToken = null;
+                Vector2 point = mouse.position.ReadValue();
+                if ((point - _rightClickPoint).sqrMagnitude <= 25f)
+                    DiceUI.Instance.OpenQuickToken(this, point);
+            }
             return;
         }
         if (mouse != null && mouse.rightButton.wasPressedThisFrame &&
@@ -1322,61 +1360,161 @@ public partial class TokenController : NetworkDraggable
         }
     }
 
-    private void LoadImageDialog()
-    {
-        PickTokenImageFile(path =>
-        {
-            if (string.IsNullOrEmpty(path)) return;
+    private static Action<byte[], string> _portraitSelection;
 
-            byte[] jpg = PreparePortraitJpg(File.ReadAllBytes(path));
-            if (jpg != null && jpg.Length > 0)
-                LoadImage(jpg);
-        });
+    private static TokenListHover _hoveredListRow;
+    private static TokenController _locatedOutline;
+    private float _locateUntil;
+
+    internal static TokenController HoveredListOutline => _hoveredListRow != null ? _hoveredListRow.Target : null;
+    internal static TokenController LocatedOutline => _locatedOutline != null &&
+        Time.unscaledTime < _locatedOutline._locateUntil ? _locatedOutline : null;
+
+    internal static void SetHoveredListRow(TokenListHover row) => _hoveredListRow = row;
+
+    internal static void ClearHoveredListRow(TokenListHover row)
+    {
+        if (_hoveredListRow == row) _hoveredListRow = null;
     }
 
-    private static byte[] PreparePortraitJpg(byte[] fileData, int maxEdge = 512, int quality = 75)
+    internal void ShowLocateOutline(float duration)
+    {
+        _locateUntil = Time.unscaledTime + duration;
+        if (duration > 0) _locatedOutline = this;
+        else if (_locatedOutline == this) _locatedOutline = null;
+    }
+
+    private void LoadImageDialog()
+    {
+        if (_portraitSelection != null || !IsSpawned || !IsVisibleToLocalPlayer) return;
+        var network = NetworkManager;
+        if (network == null || !network.IsConnectedClient) return;
+        ulong clientId = network.LocalClientId;
+        if (!NetworkPermissions.CanUploadTokenPortrait(clientId, this)) return;
+
+        ulong objectId = NetworkObjectId;
+        string tokenId = SceneId;
+        int sceneVersion = MapSync.Instance != null ? MapSync.Instance.LocalSceneVersion : -1;
+        _portraitSelection = (data, error) =>
+        {
+            if (this == null || !IsSpawned || !IsVisibleToLocalPlayer || NetworkManager != network
+                || !network.IsConnectedClient || network.LocalClientId != clientId
+                || NetworkObjectId != objectId || SceneId != tokenId
+                || (MapSync.Instance != null ? MapSync.Instance.LocalSceneVersion : -1) != sceneVersion
+                || !NetworkPermissions.CanUploadTokenPortrait(clientId, this)) return;
+
+            if (error != null)
+            {
+                ShowPortraitError(error);
+                return;
+            }
+
+            try
+            {
+                byte[] jpg = PreparePortraitJpg(data);
+                if (jpg == null || jpg.Length == 0)
+                    ShowPortraitError("Не удалось прочитать изображение. Выберите исправный PNG или JPEG.");
+                else
+                    LoadImage(jpg);
+            }
+            catch (Exception)
+            {
+                ShowPortraitError("Не удалось обработать изображение. Выберите другой PNG или JPEG.");
+            }
+        };
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+        PickDiceboundTokenPortrait(ReceiveBrowserPortrait, TokenImageSync.MaxPortraitBytes);
+#else
+        bool opened = SimpleFileBrowser.FileBrowser.ShowLoadDialog(
+            paths =>
+            {
+                if (paths.Length == 0) { CompletePortraitSelection(null); return; }
+                byte[] data;
+                try { data = File.ReadAllBytes(paths[0]); }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    CompletePortraitSelection(null, "Не удалось открыть файл. Выберите изображение ещё раз.");
+                    return;
+                }
+                CompletePortraitSelection(data);
+            },
+            () => CompletePortraitSelection(null),
+            SimpleFileBrowser.FileBrowser.PickMode.Files,
+            false, null, null, "Выберите изображение токена", "Выбрать", showImagePreview: true);
+        if (!opened) CompletePortraitSelection(null);
+#endif
+    }
+
+    private static void CompletePortraitSelection(byte[] data, string error = null)
+    {
+        var complete = _portraitSelection;
+        _portraitSelection = null;
+        if (data != null || error != null) complete?.Invoke(data, error);
+    }
+
+    private static void ShowPortraitError(string message) =>
+        DiceUI.Instance?.ShowToolNotice(message, TableNoticeKind.Warning);
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+    private delegate void BrowserPortraitCallback(System.IntPtr pointer, int length);
+
+    [System.Runtime.InteropServices.DllImport("__Internal")]
+    private static extern void PickDiceboundTokenPortrait(BrowserPortraitCallback callback, int maxBytes);
+
+    [AOT.MonoPInvokeCallback(typeof(BrowserPortraitCallback))]
+    private static void ReceiveBrowserPortrait(System.IntPtr pointer, int length)
+    {
+        if (length == 0) { CompletePortraitSelection(null); return; }
+        if (length == -2 || length > TokenImageSync.MaxPortraitBytes)
+        {
+            CompletePortraitSelection(null, "Изображение слишком большое. Выберите PNG или JPEG до 2 МБ.");
+            return;
+        }
+        if (length < 0 || pointer == System.IntPtr.Zero)
+        {
+            CompletePortraitSelection(null, "Не удалось открыть файл. Выберите PNG или JPEG ещё раз.");
+            return;
+        }
+
+        var data = new byte[length];
+        System.Runtime.InteropServices.Marshal.Copy(pointer, data, 0, length);
+        CompletePortraitSelection(data);
+    }
+#endif
+
+    internal static byte[] PreparePortraitJpg(byte[] fileData, int maxEdge = 512, int quality = 75)
     {
         if (fileData == null || fileData.Length == 0) return null;
 
-        var tex = new Texture2D(2, 2);
-        if (!tex.LoadImage(fileData))
+        var source = new Texture2D(2, 2);
+        Texture2D resized = null;
+        RenderTexture target = null;
+        RenderTexture previous = RenderTexture.active;
+        try
         {
-            Destroy(tex);
-            return null;
-        }
+            if (!source.LoadImage(fileData)) return null;
+            int edge = Mathf.Max(source.width, source.height);
+            if (edge <= maxEdge) return source.EncodeToJPG(quality);
 
-        int w = tex.width;
-        int h = tex.height;
-        if (Mathf.Max(w, h) > maxEdge)
-        {
-            float scale = maxEdge / (float)Mathf.Max(w, h);
-            w = Mathf.Max(1, Mathf.RoundToInt(w * scale));
-            h = Mathf.Max(1, Mathf.RoundToInt(h * scale));
-
-            var rt = RenderTexture.GetTemporary(w, h);
-            Graphics.Blit(tex, rt);
-            var resized = new Texture2D(w, h, TextureFormat.RGB24, false);
-            RenderTexture.active = rt;
-            resized.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+            float scale = maxEdge / (float)edge;
+            int width = Mathf.Max(1, Mathf.RoundToInt(source.width * scale));
+            int height = Mathf.Max(1, Mathf.RoundToInt(source.height * scale));
+            target = RenderTexture.GetTemporary(width, height);
+            Graphics.Blit(source, target);
+            resized = new Texture2D(width, height, TextureFormat.RGB24, false);
+            RenderTexture.active = target;
+            resized.ReadPixels(new Rect(0, 0, width, height), 0, 0);
             resized.Apply();
-            RenderTexture.active = null;
-            RenderTexture.ReleaseTemporary(rt);
-            Destroy(tex);
-            tex = resized;
+            return resized.EncodeToJPG(quality);
         }
-
-        byte[] jpg = tex.EncodeToJPG(quality);
-        Destroy(tex);
-        return jpg;
-    }
-
-    private static void PickTokenImageFile(Action<string> onPicked)
-    {
-        SimpleFileBrowser.FileBrowser.ShowLoadDialog(
-            (paths) => onPicked(paths.Length > 0 ? paths[0] : null),
-            () => onPicked(null),
-            SimpleFileBrowser.FileBrowser.PickMode.Files,
-            false, null, null, "Выберите изображение токена", "Выбрать", showImagePreview: true);
+        finally
+        {
+            RenderTexture.active = previous;
+            if (target != null) RenderTexture.ReleaseTemporary(target);
+            if (resized != null) Destroy(resized);
+            Destroy(source);
+        }
     }
 
     private void OnGUI()
@@ -1508,7 +1646,7 @@ public partial class TokenController : NetworkDraggable
             if (canLoad)
             {
                 if (GUI.Button(new Rect(_menuRect.x + 10, y, 240, 30),
-                    "Загрузить изображение", VttUiSkin.ImGuiButton))
+                    "Изображение…", VttUiSkin.ImGuiButton))
                 {
                     LoadImageDialog();
                     CloseMenu();

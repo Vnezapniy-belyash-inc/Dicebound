@@ -86,6 +86,7 @@ public partial class InitiativeTracker : NetworkBehaviour
     private string _awaitingInitiativeTokenId;
     private readonly Queue<string> _awaitingInitiativeTokenIds = new();
     private float _initiativeRollExpiresAt;
+    internal bool AwaitingHand => _awaitingInitiativeTokenIds.Count > 0;
     private Canvas _canvas;
     private Font _font;
     private GameObject _panel, _addPanel, _hostButtons, _emptyMessage, _cancelRollButton;

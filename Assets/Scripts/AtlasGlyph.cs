@@ -11,7 +11,13 @@ public sealed class AtlasGlyph : MaskableGraphic
         vh.Clear();var rect=rectTransform.rect;
         void Line(float ax,float ay,float bx,float by){
             var a=new Vector2(rect.xMin+ax/24*rect.width,rect.yMin+(24-ay)/24*rect.height);var b=new Vector2(rect.xMin+bx/24*rect.width,rect.yMin+(24-by)/24*rect.height);
-            var n=(b-a).normalized;var normal=new Vector2(-n.y,n.x);float unit=1f/Mathf.Max(.1f,canvas!=null?canvas.scaleFactor:1f);float half=.8f*unit,feather=.7f*unit;
+            var n=(b-a).normalized;var normal=new Vector2(-n.y,n.x);float unit=1f/Mathf.Max(.1f,canvas!=null?canvas.scaleFactor:1f);float feather=.7f*unit;
+            float half = key switch
+            {
+                "ten-sided" => rect.width * .044f,
+                "dicebound-d20" => Mathf.Max(.48f * unit, rect.width * .019f - feather * .5f),
+                _ => .8f * unit
+            };
             float[] offsets={-half-feather,-half,half,half+feather};int start=vh.currentVertCount;
             for(int i=0;i<4;i++){var tint=color;if(i==0||i==3)tint.a=0;vh.AddVert(a+normal*offsets[i],tint,Vector2.zero);vh.AddVert(b+normal*offsets[i],tint,Vector2.zero);}
             for(int i=0;i<3;i++){int p=start+i*2;vh.AddTriangle(p,p+1,p+3);vh.AddTriangle(p,p+3,p+2);}
@@ -48,6 +54,32 @@ public sealed class AtlasGlyph : MaskableGraphic
         }
         if(key=="folder"){Line(3,6,10,6);Line(10,6,12,8);Line(12,8,21,8);Line(21,8,21,19);Line(21,19,3,19);Line(3,19,3,6);return;}
         if(key=="file"){Line(6,3,14,3);Line(14,3,19,8);Line(19,8,19,21);Line(19,21,6,21);Line(6,21,6,3);Line(14,3,14,8);Line(14,8,19,8);return;}
+        if (key == "dicebound-d20")
+        {
+            // Mirror each half about the vertical centre of the reference d20.
+            Line(12, .9f, 12, 6.4f);
+            Line(6, 15.9f, 18, 15.9f);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float outer = 12 + side * 9.65f;
+                float inner = 12 + side * 6;
+                Line(12, .9f, outer, 6.4f);
+                Line(outer, 6.4f, outer, 17.8f);
+                Line(outer, 17.8f, 12, 23.1f);
+                Line(outer, 6.4f, 12, 6.4f);
+                Line(outer, 6.4f, inner, 15.9f);
+                Line(12, 6.4f, inner, 15.9f);
+                Line(outer, 17.8f, inner, 15.9f);
+                Line(inner, 15.9f, 12, 23.1f);
+            }
+            return;
+        }
+        if (key == "ten-sided")
+        {
+            Line(11.25f,1.25f,22.75f,12.75f); Line(22.75f,11.25f,11.25f,22.75f);
+            Line(12.75f,22.75f,1.25f,11.25f); Line(1.25f,12.75f,12.75f,1.25f);
+            return;
+        }
         if(key=="die"){Line(12,2,22,7);Line(22,7,22,18);Line(22,18,12,23);Line(12,23,2,18);Line(2,18,2,7);Line(2,7,12,2);Line(12,2,7,10);Line(7,10,17,10);Line(17,10,12,2);Line(7,10,12,20);Line(12,20,17,10);Line(2,7,7,10);Line(22,7,17,10);Line(2,18,12,20);Line(22,18,12,20);return;}
         Line(3,4,21,4);Line(21,4,21,20);Line(21,20,3,20);Line(3,20,3,4);Line(9,4,9,20);Line(15,4,15,20);Line(3,10,21,10);Line(3,15,21,15);
     }
